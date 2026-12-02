@@ -1,0 +1,16 @@
+{
+  "cs": {
+    "error": "Jejda, zamotaly se mi uši. Zkus to prosím znovu!",
+    "goodbye": "Je čas na přestávku. Uvidíme se zítra!",
+    "redirect": "Hmm, o tom si radši popovídej s někým dospělým. Co kdybychom si řekli něco o zvířátkách?",
+    "fallback": "To nevím, jak říct. Pojďme si radši zahrát hádanku! Jaké zvíře má dlouhý krk?",
+    "not_heard": "Nic jsem neslyšela. Zkus to prosím ještě jednou!"
+  },
+  "en": {
+    "error": "Oops, my ears got tangled, try again!",
+    "goodbye": "Time for a break, see you tomorrow!",
+    "redirect": "Hmm, that's a good one to ask a grown-up. Shall we talk about animals instead?",
+    "fallback": "I'm not sure how to say that. Let's play a riddle instead! Which animal has a very long neck?",
+    "not_heard": "I didn't hear anything. Please try again!"
+  }
+}

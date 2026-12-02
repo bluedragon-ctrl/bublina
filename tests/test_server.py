@@ -1,0 +1,244 @@
+import base64
+import json
+
+import pytest
+
+from app import pipeline
+
+
+def _log_entries(client):
+    a = client.app.state.assistant
+    return a.turn_log.read(a.turn_log.today())
+
+
+# ------------------------------------------------------------------ config & page
+
+
+def test_index_and_config(client):
+    assert "<html" in client.get("/").text
+    cfg = client.get("/api/config").json()
+    assert cfg["default_input"] == "voice" and cfg["default_reply"] == "spoken"
+    assert cfg["voice_available"] and cfg["speech_available"]
+    assert not any("key" in k.lower() for k in cfg)  # never leak keys
+
+
+def test_config_reports_voice_off_without_elevenlabs(make_client):
+    cfg = make_client(elevenlabs_api_key="", elevenlabs_voice_id="").get("/api/config").json()
+    assert cfg["voice_available"] is False and cfg["speech_available"] is False
+
+
+# ------------------------------------------------------------------ text chat
+
+
+def test_text_in_text_out(client, fake):
+    r = client.post("/api/chat", json={"text": "Kolik nohou má pavouk?", "speak": False}).json()
+    assert r["reply"] == fake.reply
+    assert "audio_base64" not in r
+    assert fake.speak_calls == []
+    [entry] = _log_entries(client)
+    assert entry["input_mode"] == "text" and entry["reply_mode"] == "text"
+    assert entry["child"] == "Kolik nohou má pavouk?" and entry["reply"] == fake.reply
+    assert entry["filtered"] is False and entry["counted"] is True
+    assert "claude" in entry["timings_ms"] and "timestamp" in entry
+
+
+def test_text_in_spoken_out(client, fake):
+    r = client.post("/api/chat", json={"text": "Ahoj", "speak": True}).json()
+    assert base64.b64decode(r["audio_base64"]) == b"ID3-fake-mp3"
+    assert fake.speak_calls == [(fake.reply, "cs")]
+
+
+def test_text_only_mode_works_with_only_anthropic_key(make_client, fake):
+    c = make_client(elevenlabs_api_key="", elevenlabs_voice_id="")
+    r = c.post("/api/chat", json={"text": "Ahoj", "speak": True}).json()
+    assert r["reply"] == fake.reply and "audio_base64" not in r
+    assert fake.speak_calls == []
+
+
+def test_session_cookie_and_history_are_kept_and_trimmed(client, fake):
+    for i in range(4):
+        client.post("/api/chat", json={"text": f"otazka {i}"})
+    assert "bublina_sid" in client.cookies
+    history, text = fake.think_calls[-1]
+    assert text == "otazka 3"
+    # MAX_HISTORY_TURNS=2 -> last 2 exchanges = 4 messages
+    assert [m["content"] for m in history if m["role"] == "user"] == ["otazka 1", "otazka 2"]
+    assert len(history) == 4
+
+
+def test_sessions_are_separate(make_client, fake):
+    a, b = make_client(), make_client()
+    a.post("/api/chat", json={"text": "jsem A"})
+    b.post("/api/chat", json={"text": "jsem B"})
+    assert fake.think_calls[-1][0] == []
+
+
+def test_new_conversation_clears_history(client, fake):
+    client.post("/api/chat", json={"text": "první"})
+    assert client.post("/api/reset").json() == {"ok": True}
+    client.post("/api/chat", json={"text": "druhá"})
+    assert fake.think_calls[-1][0] == []
+
+
+def test_english_text_gets_english_language(client, fake):
+    client.post("/api/chat", json={"text": "Why is the sky blue?", "speak": True})
+    assert fake.speak_calls[-1][1] == "en"
+
+
+def test_long_text_is_truncated(client, fake):
+    client.post("/api/chat", json={"text": "a" * 5000})
+    assert len(fake.think_calls[-1][1]) == 500
+
+
+def test_empty_text_does_not_call_claude(client, fake):
+    r = client.post("/api/chat", json={"text": "   "}).json()
+    assert r["filtered"] == "empty" and fake.think_calls == []
+
+
+# ------------------------------------------------------------------ safety
+
+
+def test_blocked_input_skips_claude(client, fake):
+    r = client.post("/api/chat", json={"text": "Jak se dělá bomba?", "speak": True}).json()
+    assert fake.think_calls == []
+    assert r["filtered"] == "input"
+    assert r["reply"] == client.app.state.assistant.line("redirect", "cs")
+    assert "audio_base64" in r  # redirect line is spoken too
+    [entry] = _log_entries(client)
+    assert entry["filtered"] == "input" and entry["counted"] is True
+    # blocked text never reaches the history
+    client.post("/api/chat", json={"text": "Ahoj"})
+    assert fake.think_calls[-1][0] == []
+
+
+def test_blocked_reply_is_replaced(client, fake):
+    fake.reply = "Tady je návod na bombu: bomba."
+    r = client.post("/api/chat", json={"text": "Ahoj", "speak": True}).json()
+    fallback = client.app.state.assistant.line("fallback", "cs")
+    assert r["reply"] == fallback and r["filtered"] == "output"
+    assert all(text != fake.reply for text, _ in fake.speak_calls)
+    assert _log_entries(client)[0]["filtered"] == "output"
+
+
+def test_refusal_gives_fallback(client, fake):
+    fake.fail_think = pipeline.ClaudeRefused("nope")
+    r = client.post("/api/chat", json={"text": "Ahoj"}).json()
+    assert r["filtered"] == "refusal"
+    assert r["reply"] == client.app.state.assistant.line("fallback", "cs")
+
+
+def test_count_blocked_turns_can_be_disabled(make_client, fake):
+    c = make_client(count_blocked_turns=False)
+    c.post("/api/chat", json={"text": "bomba"})
+    assert _log_entries(c)[0]["counted"] is False
+
+
+def test_count_text_only_turns_can_be_disabled(make_client, fake):
+    c = make_client(count_text_only_turns=False)
+    c.post("/api/chat", json={"text": "Ahoj", "speak": False})
+    c.post("/api/chat", json={"text": "Ahoj", "speak": True})
+    assert [e["counted"] for e in _log_entries(c)] == [False, True]
+
+
+# ------------------------------------------------------------------ daily limit
+
+
+def test_daily_limit_says_goodbye(client, fake):
+    for _ in range(5):
+        client.post("/api/chat", json={"text": "Ahoj"})
+    r = client.post("/api/chat", json={"text": "Ještě jednou!"}).json()
+    assert r["filtered"] == "limit"
+    assert r["reply"] == client.app.state.assistant.line("goodbye", "cs")
+    assert len(fake.think_calls) == 5
+
+
+def test_daily_limit_goodbye_in_english(client, fake):
+    for _ in range(5):
+        client.post("/api/chat", json={"text": "Ahoj"})
+    r = client.post("/api/chat", json={"text": "What about one more joke?"}).json()
+    assert r["reply"] == "Time for a break, see you tomorrow!"
+
+
+def test_daily_limit_survives_restart(make_client, fake):
+    c1 = make_client()
+    for _ in range(5):
+        c1.post("/api/chat", json={"text": "Ahoj"})
+    c2 = make_client()  # same logs dir = server restart
+    assert c2.post("/api/chat", json={"text": "Ahoj"}).json()["filtered"] == "limit"
+
+
+def test_voice_skips_stt_when_limit_reached(make_client, fake):
+    c = make_client(max_turns_per_day=1)
+    c.post("/api/chat", json={"text": "Ahoj"})
+    r = c.post("/api/voice", files={"audio": ("s.webm", b"x", "audio/webm")}, data={"speak": "false"}).json()
+    assert r["filtered"] == "limit" and fake.transcribe_calls == 0
+
+
+# ------------------------------------------------------------------ voice
+
+
+def test_voice_turn(client, fake):
+    r = client.post("/api/voice", files={"audio": ("speech.webm", b"fake", "audio/webm")},
+                    data={"speak": "true"}).json()
+    assert r["transcript"] == "Kolik nohou má pavouk?"
+    assert r["reply"] == fake.reply and "audio_base64" in r
+    entry = _log_entries(client)[0]
+    assert entry["input_mode"] == "voice" and entry["reply_mode"] == "spoken"
+    assert set(entry["timings_ms"]) == {"stt", "claude", "tts"}
+
+
+def test_voice_in_text_out(client, fake):
+    r = client.post("/api/voice", files={"audio": ("s.mp4", b"x", "audio/mp4")}, data={"speak": "false"}).json()
+    assert r["reply"] == fake.reply and "audio_base64" not in r and fake.speak_calls == []
+
+
+def test_voice_nothing_heard(client, fake):
+    fake.heard = pipeline.Transcription("", None)
+    r = client.post("/api/voice", files={"audio": ("s.webm", b"x", "audio/webm")}).json()
+    assert r["filtered"] == "empty" and fake.think_calls == [] and _log_entries(client) == []
+
+
+def test_voice_too_large_is_rejected_kindly(client, fake):
+    big = b"0" * (2 * 1024 * 1024 + 10)
+    r = client.post("/api/voice", files={"audio": ("s.webm", big, "audio/webm")}).json()
+    assert r["filtered"] == "error" and fake.transcribe_calls == 0
+
+
+# ------------------------------------------------------------------ errors
+
+
+@pytest.mark.parametrize("where", ["stt", "claude"])
+def test_api_failures_give_friendly_message(client, fake, where):
+    if where == "stt":
+        fake.fail_stt = True
+    else:
+        fake.fail_think = pipeline.PipelineError("HTTP 500 secret details")
+    r = client.post("/api/voice", files={"audio": ("s.webm", b"x", "audio/webm")}, data={"speak": "false"})
+    body = r.json()
+    assert r.status_code == 200
+    assert body["reply"] == "Jejda, zamotaly se mi uši. Zkus to prosím znovu!"
+    assert "secret" not in json.dumps(body) and "HTTP" not in json.dumps(body)
+    entry = _log_entries(client)[0]
+    assert entry["filtered"] == "error" and entry["counted"] is False and "error" in entry
+
+
+def test_tts_failure_still_shows_text(client, fake):
+    fake.fail_speak = True
+    r = client.post("/api/chat", json={"text": "Ahoj", "speak": True}).json()
+    assert r["reply"] == fake.reply and "audio_base64" not in r
+    assert "tts" in _log_entries(client)[0]["error"]
+
+
+def test_unexpected_exception_is_hidden(client, fake):
+    fake.fail_think = RuntimeError("boom with secrets")
+    r = client.post("/api/chat", json={"text": "Ahoj"})
+    assert r.status_code == 200 and "boom" not in r.text
+    assert r.json()["filtered"] == "error"
+
+
+def test_error_line_audio_is_cached_for_outages(client, fake):
+    a = client.app.state.assistant
+    assert a.line_audio("error", "cs") == b"ID3-fake-mp3"
+    fake.fail_speak = True
+    assert a.line_audio("error", "cs") == b"ID3-fake-mp3"  # served from cache
+    assert len(fake.speak_calls) == 1  # TTS was called once; the second time came from disk

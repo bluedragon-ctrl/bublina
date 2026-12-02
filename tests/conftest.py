@@ -1,0 +1,79 @@
+import dataclasses
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import pipeline
+from app.config import PROMPTS_DIR, Settings
+from app.server import create_app
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(
+        anthropic_api_key="test-anthropic",
+        elevenlabs_api_key="test-eleven",
+        elevenlabs_voice_id="voice123",
+        parent_pin="4321",
+        max_turns_per_day=5,
+        max_history_turns=2,
+        timezone="Europe/Prague",
+        logs_dir=tmp_path / "logs",
+        cache_dir=tmp_path / "cache",
+        prompts_dir=PROMPTS_DIR,
+    )
+
+
+class FakeAPIs:
+    """Records calls and stands in for ElevenLabs and Claude."""
+
+    def __init__(self):
+        self.think_calls = []
+        self.speak_calls = []
+        self.transcribe_calls = 0
+        self.reply = "Pavouk má osm nohou. Chceš hádanku?"
+        self.heard = pipeline.Transcription("Kolik nohou má pavouk?", "cs")
+        self.fail_think = None
+        self.fail_speak = False
+        self.fail_stt = False
+
+    def think(self, history, text, settings=None, client=None):
+        self.think_calls.append((list(history), text))
+        if self.fail_think:
+            raise self.fail_think
+        return self.reply
+
+    def speak(self, text, language=None, settings=None):
+        self.speak_calls.append((text, language))
+        if self.fail_speak:
+            raise pipeline.PipelineError("tts down")
+        return b"ID3-fake-mp3"
+
+    def transcribe_full(self, audio, **kwargs):
+        self.transcribe_calls += 1
+        if self.fail_stt:
+            raise pipeline.PipelineError("stt down")
+        return self.heard
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeAPIs:
+    f = FakeAPIs()
+    monkeypatch.setattr(pipeline, "think", f.think)
+    monkeypatch.setattr(pipeline, "speak", f.speak)
+    monkeypatch.setattr(pipeline, "transcribe_full", f.transcribe_full)
+    return f
+
+
+@pytest.fixture
+def make_client(settings, fake):
+    def _make(**overrides) -> TestClient:
+        s = dataclasses.replace(settings, **overrides)
+        return TestClient(create_app(s, warm_cache=False))
+    return _make
+
+
+@pytest.fixture
+def client(make_client) -> TestClient:
+    return make_client()
