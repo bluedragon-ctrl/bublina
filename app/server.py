@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from .assistant import Assistant, TurnResult
+from .assistant import LINE_EMOTIONS, Assistant, TurnResult
 from .config import ROOT, Settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -40,6 +40,7 @@ def _result_json(result: TurnResult) -> dict:
         "transcript": result.transcript,
         "filtered": result.filtered,
         "language": result.language,
+        "emotion": result.emotion,
     }
     if result.audio:
         body["audio_base64"] = base64.b64encode(result.audio).decode("ascii")
@@ -82,7 +83,8 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
 
     def friendly_error(lang: str | None = None, speak: bool = False) -> dict:
         result = TurnResult(reply=assistant.line("error", lang), filtered="error",
-                            language=lang or settings.language)
+                            language=lang or settings.language,
+                            emotion=LINE_EMOTIONS["error"])
         if speak:
             result.audio = assistant.line_audio("error", lang)
         return _result_json(result)
@@ -231,13 +233,15 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
     rows = []
     for item in entries:
         filtered = item.get("filtered")
+        emotion = item.get("emotion")
+        mood = f' <span class="muted">({e(str(emotion))})</span>' if emotion else ""
         timings = item.get("timings_ms") or {}
         rows.append(
             f'<tr class="{"f" if filtered else ""}">'
             f'<td>{e(str(item.get("timestamp", ""))[11:19])}</td>'
             f'<td>{e(str(item.get("input_mode", "")))} → {e(str(item.get("reply_mode", "")))}</td>'
             f'<td>{e(str(item.get("child") or ""))}</td>'
-            f'<td>{e(str(item.get("reply") or ""))}</td>'
+            f'<td>{e(str(item.get("reply") or ""))}{mood}</td>'
             f'<td>{e(str(filtered or ""))}</td>'
             f'<td class="muted">{e(" ".join(f"{k}:{v}" for k, v in timings.items()))}</td></tr>'
         )

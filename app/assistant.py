@@ -21,6 +21,15 @@ log = logging.getLogger("bublina")
 SESSION_TTL_SECONDS = 2 * 60 * 60
 MAX_TEXT_CHARS = 500
 
+# Face shown with each fixed line (Claude picks the emotion for its own replies).
+LINE_EMOTIONS = {
+    "not_heard": "curious",
+    "error": "surprised",
+    "redirect": "silly",
+    "fallback": "silly",
+    "goodbye": "caring",
+}
+
 
 @dataclass
 class TurnResult:
@@ -29,6 +38,7 @@ class TurnResult:
     audio: bytes | None = None
     filtered: str | None = None  # None | input | output | refusal | limit | error | empty
     language: str = "cs"
+    emotion: str = pipeline.DEFAULT_EMOTION
     timings_ms: dict[str, int] = field(default_factory=dict)
 
 
@@ -143,6 +153,7 @@ class Assistant:
             "language": result.language,
             "child": child_text,
             "reply": result.reply,
+            "emotion": result.emotion,
             "filtered": result.filtered or False,
             "counted": counted,
             "timings_ms": result.timings_ms,
@@ -189,7 +200,8 @@ class Assistant:
         if not heard.text:
             self._print_timings(timings)
             result = TurnResult(reply=self.line("not_heard", lang), transcript="",
-                                filtered="empty", language=lang, timings_ms=timings)
+                                filtered="empty", language=lang,
+                                emotion=LINE_EMOTIONS["not_heard"], timings_ms=timings)
             if speak:
                 result.audio = self.line_audio("not_heard", lang)
             return result  # nothing said: not logged, not counted
@@ -206,7 +218,8 @@ class Assistant:
 
         if not text:
             return TurnResult(reply=self.line("not_heard", lang), transcript="",
-                              filtered="empty", language=lang, timings_ms=timings)
+                              filtered="empty", language=lang,
+                              emotion=LINE_EMOTIONS["not_heard"], timings_ms=timings)
 
         if self.limit_reached():
             return self._finish_fixed(sid, input_mode, text, "goodbye", "limit", lang, speak, timings)
@@ -222,10 +235,12 @@ class Assistant:
         filtered: str | None = None
         t0 = time.perf_counter()
         try:
-            reply = pipeline.think(history, text, settings=self.settings)
+            answer = pipeline.think_full(history, text, settings=self.settings)
+            reply, emotion, raw = answer.text, answer.emotion, answer.raw
         except pipeline.ClaudeRefused as exc:
             log.warning("%s", exc)
             reply, filtered = self.line("fallback", lang), "refusal"
+            raw, emotion = reply, LINE_EMOTIONS["fallback"]
         except pipeline.PipelineError as exc:
             log.error("Claude failed: %s", exc)
             timings["claude"] = _ms(t0)
@@ -238,10 +253,11 @@ class Assistant:
         if filtered is None and (hit := self.blocklist.find(reply)):
             log.warning("reply blocked (matched %r): %r", hit, reply)
             reply, filtered = self.line("fallback", lang), "output"
+            raw, emotion = reply, LINE_EMOTIONS["fallback"]
 
-        self.sessions.add_exchange(sid, text, reply)
+        self.sessions.add_exchange(sid, text, raw)
         result = TurnResult(reply=reply, transcript=text, filtered=filtered,
-                            language=lang, timings_ms=timings)
+                            language=lang, emotion=emotion, timings_ms=timings)
 
         error = None
         if speak:
@@ -271,7 +287,9 @@ class Assistant:
                       filtered: str, lang: str, speak: bool, timings: dict[str, int],
                       *, counted: bool = False, error: str | None = None) -> TurnResult:
         result = TurnResult(reply=self.line(line_key, lang), transcript=child_text,
-                            filtered=filtered, language=lang, timings_ms=timings)
+                            filtered=filtered, language=lang,
+                            emotion=LINE_EMOTIONS.get(line_key, pipeline.DEFAULT_EMOTION),
+                            timings_ms=timings)
         if speak:
             result.audio = self.line_audio(line_key, lang)
         if counted:
