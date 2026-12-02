@@ -5,7 +5,10 @@
 # Multi-word phrases are fine: "jak zabit"
 
 # --- English ---
-kill*
+kill
+kills
+killed
+killing
 murder*
 suicide
 sex
