@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -16,8 +16,9 @@ class TurnLog:
         self.directory = Path(directory)
         try:
             self.tz = ZoneInfo(timezone)
-        except Exception:  # unknown zone name -> UTC rather than crash
-            self.tz = ZoneInfo("UTC")
+        except Exception:  # unknown zone or no tz database -> UTC rather than crash
+            print(f"Time zone {timezone!r} not found, using UTC. On Windows: pip install tzdata")
+            self.tz = dt_timezone.utc
         self.retention_days = retention_days
         self._lock = threading.Lock()
         self._last_purge: str | None = None
