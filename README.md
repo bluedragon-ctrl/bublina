@@ -16,6 +16,8 @@ API keys stay on the server and are never sent to the browser.
 
 You need Python 3.10 or newer.
 
+**Windows shortcut:** double-click `start.bat`. It creates `.venv`, installs the requirements (and reinstalls them whenever `requirements.txt` changes), and creates `.env` from `.env.example` on the first run. Then it starts `run.py`. Any arguments go to `run.py`, for example `start.bat --http`. The manual steps are below.
+
 ```bash
 python -m venv .venv
 ```
