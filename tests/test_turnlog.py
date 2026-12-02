@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.turnlog import TurnLog
 
@@ -32,7 +32,7 @@ def test_retention_zero_keeps_everything(tmp_path):
 
 
 def test_unknown_timezone_falls_back_to_utc(tmp_path):
-    assert TurnLog(tmp_path, "Mars/Olympus").tz.key == "UTC"
+    assert TurnLog(tmp_path, "Mars/Olympus").tz == timezone.utc
 
 
 def test_corrupt_lines_are_skipped(tmp_path):
