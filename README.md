@@ -1,0 +1,146 @@
+# Bublina – a small voice assistant for children
+
+Bublina runs as a web page served by a small Python server. A child holds a big button (or the space bar), asks a question, and hears a short, friendly answer.
+
+```
+browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
+                               │
+typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
+                                                                   │
+browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
+```
+
+API keys stay on the server and are never sent to the browser.
+
+## Setup
+
+You need Python 3.10 or newer.
+
+```bash
+python -m venv .venv
+```
+
+```bash
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+```
+
+```bash
+pip install -r requirements.txt
+```
+
+```bash
+cp .env.example .env
+```
+
+Fill in `.env` (see below), then start the server:
+
+```bash
+uvicorn app.server:app --reload
+```
+
+Open <http://localhost:8000>.
+
+**Test without ElevenLabs:** with only `ANTHROPIC_API_KEY` set, open the gear icon ⚙︎ and choose *Input: Text* and *Reply: Text only*. The voice options stay greyed out until the ElevenLabs settings are filled in.
+
+### Getting the keys
+
+| Setting | Where to get it |
+|---|---|
+| `ANTHROPIC_API_KEY` | <https://console.anthropic.com> → **API Keys** → *Create Key*. Add a little credit under **Billing**. Haiku is very cheap: a typical reply costs a tiny fraction of a cent. |
+| `ELEVENLABS_API_KEY` | <https://elevenlabs.io> → your profile (bottom left) → **API Keys** → *Create*. Allow *Speech to Text* and *Text to Speech*. |
+| `ELEVENLABS_VOICE_ID` | <https://elevenlabs.io/app/voice-library> → pick a warm, friendly voice that sounds good in Czech → *Add to my voices*. Then in **My Voices**, open the voice's menu → *Copy voice ID*. |
+
+### All settings (`.env`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `CLAUDE_MODEL` | `claude-haiku-5-5` | Claude model. |
+| `STT_MODEL` / `TTS_MODEL` | `scribe_v3` / `eleven_flash_v2_5` | ElevenLabs models. `eleven_v4_turbo` sounds more natural but is a bit slower. |
+| `ASSISTANT_NAME` | `Bublina` | Name used in the prompt and on the page. |
+| `LANGUAGE` | `cs` | Main language. English is always accepted too. |
+| `MAX_REPLY_TOKENS` | `300` | Hard cap on reply length. The prompt already keeps replies to 1–3 sentences. |
+| `MAX_HISTORY_TURNS` | `10` | How many earlier exchanges Claude remembers. |
+| `MAX_TURNS_PER_DAY` | `50` | Daily limit for the whole server (`0` = no limit). It survives restarts. |
+| `COUNT_BLOCKED_TURNS` | `true` | Blocked questions count toward the limit. |
+| `COUNT_TEXT_ONLY_TURNS` | `true` | Text-only replies count toward the limit. |
+| `TIMEZONE` | `Europe/Prague` | Decides when "today" starts, for the limit and the logs. |
+| `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
+| `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
+| `DEFAULT_INPUT` / `DEFAULT_REPLY` | `voice` / `spoken` | Starting mode. A browser remembers its own choice after that. |
+
+## Using it
+
+- **Talk:** hold the big button or the space bar, speak, then let go. The colours mean: purple = ready, pink = listening, yellow = thinking, green = speaking. Pressing again while it speaks stops the speech.
+- **Gear icon ⚙︎** (top right): *Input* Voice/Text and *Reply* Spoken/Text only. Every combination works and they all share the same history, safety checks, limit and log.
+- **↺ New conversation** clears what Bublina remembers.
+- **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took.
+
+## Changing the prompt and the blocklist
+
+- **`prompts/system_prompt.md`** is the master prompt. `{ASSISTANT_NAME}` is replaced from `.env`. Restart the server after editing.
+- **`prompts/blocklist.txt`** has one word or phrase per line, in Czech or English. Matching ignores upper/lower case and diacritics and only matches whole words. End a word with `*` to match any ending, which handles Czech word forms (`zabi*` matches *zabít, zabiju, zabije*). Keep wildcards specific: `bomb*` would also block *bombóny*.
+  - If the **child's** text matches, Claude is skipped and Bublina gently changes the subject.
+  - If **Claude's** reply matches, it is replaced with a safe fallback line.
+- **`prompts/lines.json`** holds the fixed lines (oops, goodbye, redirect, fallback, "I didn't hear you") in Czech and English. Their audio is cached in `cache/`, so the oops message can still play when ElevenLabs is down. Delete `cache/` after changing a line or the voice.
+
+## Logs and privacy
+
+Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, and timings in ms. Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
+
+The console prints how long each step took:
+
+```
+[latency] stt=412ms  claude=690ms  tts=355ms
+```
+
+## Using it from a tablet or phone (HTTPS)
+
+Browsers only allow the microphone on `https://` pages or on `localhost`. To use Bublina from another device on your Wi-Fi, create a trusted certificate with [mkcert](https://github.com/FiloSottile/mkcert):
+
+```bash
+mkcert -install
+```
+
+```bash
+mkdir -p certs && mkcert -cert-file certs/cert.pem -key-file certs/key.pem localhost 127.0.0.1 192.168.1.50
+```
+
+Replace `192.168.1.50` with your laptop's IP address. Then start the server:
+
+```bash
+python run.py
+```
+
+`run.py` serves HTTPS on port 8443 whenever `certs/` contains `cert.pem` and `key.pem`. Without them it falls back to `http://localhost:8000`. Open `https://192.168.1.50:8443` on the tablet. For the tablet to trust the certificate, install mkcert's root CA on it (`mkcert -CAROOT` shows where it is), or accept the browser warning once.
+
+## Tests
+
+```bash
+pytest
+```
+
+The tests fake every external API, so they run offline and cost nothing.
+
+## Project layout
+
+```
+app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
+app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, logging
+app/safety.py     blocklist matching and the daily turn limiter
+app/turnlog.py    JSON-lines log files
+app/server.py     FastAPI routes, session cookie, /parent page
+app/config.py     settings from .env
+static/index.html the page
+prompts/          system prompt, blocklist, fixed lines
+```
+
+## Moving to a server
+
+- **Hosting:** it needs a host that runs Python, such as a small VPS, Render, Fly.io or Railway. **GitHub Pages won't work** because it only serves static files and can't keep API keys secret.
+- **One process:** history, sessions and the daily counter live in memory, so run a single worker (`uvicorn app.server:app --host 0.0.0.0 --port 8000`, no `--workers N`). For several workers you'd move these into Redis or SQLite.
+- **HTTPS is required** for the microphone. Put Caddy or nginx in front (Caddy gets certificates automatically), or use the HTTPS your host provides.
+- **Secrets:** set the `.env` values as the host's environment variables or secrets. Never commit `.env`.
+- **Persistent disk:** `logs/` (the log and the daily limit) and `cache/` need a disk that survives redeploys.
+- **Time zone:** keep `TIMEZONE=Europe/Prague` so the daily limit resets at local midnight, not UTC.
+- **Access:** anyone with the URL can use your API credit. Before making it public, add a login or put it behind a VPN such as Tailscale. The daily limit caps the cost in the meantime.
+- **Raspberry Pi:** `app/pipeline.py` and `app/assistant.py` have no web dependencies. A Pi script can record from a USB mic, call `Assistant.handle_voice(...)` and play the returned mp3.
