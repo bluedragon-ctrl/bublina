@@ -1,0 +1,222 @@
+"""The three steps of one turn: speech-to-text, Claude, text-to-speech.
+
+Plain functions with no web-framework imports, so a Raspberry Pi script
+can reuse them as they are:
+
+    text = transcribe(audio_bytes)
+    reply = think(history, text)
+    mp3 = speak(reply)
+
+Each function takes an optional ``settings`` argument; without it the
+settings come from the environment / .env file.
+"""
+from __future__ import annotations
+
+import functools
+import re
+from dataclasses import dataclass
+
+import anthropic
+import httpx
+
+from .config import Settings, load_system_prompt
+
+ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
+TTS_OUTPUT_FORMAT = "mp3_22050_32"  # small and fast; plenty for a voice
+HTTP_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
+
+# Languages the assistant handles. ElevenLabs may report ISO-639-3 codes.
+_LANG_ALIASES = {"cs": "cs", "ces": "cs", "cze": "cs", "en": "en", "eng": "en"}
+_CZECH_CHARS = set("áčďéěíňóřšťúůýž")
+_ENGLISH_WORDS = {
+    "the", "what", "why", "how", "who", "where", "when", "is", "are", "do",
+    "does", "you", "your", "can", "tell", "me", "a", "an", "i", "my", "please",
+    "hello", "hi", "joke", "story", "about", "and", "of", "it",
+}
+
+
+class PipelineError(Exception):
+    """An external API call failed. The message is for logs, never for children."""
+
+
+class ClaudeRefused(PipelineError):
+    """Claude declined to answer (stop_reason == "refusal")."""
+
+
+@dataclass
+class Transcription:
+    text: str
+    language: str | None  # "cs", "en" or None when unknown
+
+
+@functools.lru_cache(maxsize=1)
+def default_settings() -> Settings:
+    return Settings.from_env()
+
+
+def normalize_language(code: str | None) -> str | None:
+    if not code:
+        return None
+    return _LANG_ALIASES.get(code.strip().lower())
+
+
+def guess_language(text: str, default: str) -> str:
+    """Rough cs/en guess for typed text (used for fixed lines and TTS)."""
+    lowered = text.lower()
+    if any(ch in _CZECH_CHARS for ch in lowered):
+        return "cs"
+    words = re.findall(r"[a-z']+", lowered)
+    if words and sum(w in _ENGLISH_WORDS for w in words) / len(words) >= 0.25:
+        return "en"
+    return default
+
+
+# ---------------------------------------------------------------- STT
+
+
+def transcribe_full(
+    audio_bytes: bytes,
+    *,
+    filename: str = "speech.webm",
+    content_type: str = "audio/webm",
+    settings: Settings | None = None,
+) -> Transcription:
+    s = settings or default_settings()
+    if not s.elevenlabs_api_key:
+        raise PipelineError("ELEVENLABS_API_KEY is not set")
+
+    data: dict[str, object] = {
+        "model_id": s.stt_model,
+        "language_code": s.language,
+        "tag_audio_events": "false",
+        "no_verbatim": "true",
+    }
+    other = "en" if s.language != "en" else "cs"
+    if s.stt_model.startswith("scribe_v3"):
+        # Let the child switch to English (or Czech) without hurting accuracy.
+        data["secondary_language_codes"] = [other]
+
+    try:
+        resp = httpx.post(
+            f"{ELEVENLABS_BASE_URL}/v1/speech-to-text",
+            headers={"xi-api-key": s.elevenlabs_api_key},
+            data=data,
+            files={"file": (filename, audio_bytes, content_type)},
+            timeout=HTTP_TIMEOUT,
+        )
+    except httpx.HTTPError as exc:
+        raise PipelineError(f"speech-to-text request failed: {exc!r}") from exc
+    if resp.status_code != 200:
+        raise PipelineError(
+            f"speech-to-text HTTP {resp.status_code}: {resp.text[:500]}"
+        )
+    payload = resp.json()
+    return Transcription(
+        text=(payload.get("text") or "").strip(),
+        language=normalize_language(payload.get("language_code")),
+    )
+
+
+def transcribe(audio_bytes: bytes, **kwargs) -> str:
+    """Audio in, text out."""
+    return transcribe_full(audio_bytes, **kwargs).text
+
+
+# ---------------------------------------------------------------- Claude
+
+
+@functools.lru_cache(maxsize=4)
+def _anthropic_client(api_key: str) -> anthropic.Anthropic:
+    # Short timeout: a child is waiting. One retry covers a brief hiccup.
+    return anthropic.Anthropic(api_key=api_key, timeout=20.0, max_retries=1)
+
+
+@functools.lru_cache(maxsize=4)
+def _system_prompt(settings: Settings) -> str:
+    return load_system_prompt(settings)
+
+
+def _trim_to_sentence(text: str) -> str:
+    """Drop a half-finished last sentence (used when max_tokens cut the reply)."""
+    match = re.search(r"^(.*[.!?…])[^.!?…]*$", text, flags=re.S)
+    return match.group(1).strip() if match else text.strip()
+
+
+def think(
+    history: list[dict],
+    text: str,
+    *,
+    settings: Settings | None = None,
+    client: anthropic.Anthropic | None = None,
+) -> str:
+    """Ask Claude for a reply.
+
+    ``history`` holds earlier turns as ``{"role": "user"|"assistant",
+    "content": str}`` dicts, oldest first. It is not modified.
+    """
+    s = settings or default_settings()
+    if client is None:
+        if not s.anthropic_api_key:
+            raise PipelineError("ANTHROPIC_API_KEY is not set")
+        client = _anthropic_client(s.anthropic_api_key)
+
+    messages = [*history, {"role": "user", "content": text}]
+    try:
+        response = client.messages.create(
+            model=s.claude_model,
+            max_tokens=s.max_reply_tokens,
+            system=_system_prompt(s),
+            messages=messages,
+            # Short spoken answers: no thinking, low effort = lowest latency,
+            # and the whole max_tokens budget goes to the answer itself.
+            thinking={"type": "disabled"},
+            output_config={"effort": "low"},
+        )
+    except anthropic.RateLimitError as exc:
+        raise PipelineError(f"Claude rate limited: {exc}") from exc
+    except anthropic.APIStatusError as exc:
+        raise PipelineError(f"Claude HTTP {exc.status_code}: {exc.message}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise PipelineError(f"Claude connection error: {exc}") from exc
+
+    if response.stop_reason == "refusal":
+        raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
+
+    reply = "".join(b.text for b in response.content if b.type == "text").strip()
+    if response.stop_reason == "max_tokens":
+        reply = _trim_to_sentence(reply)
+    if not reply:
+        raise PipelineError(f"Claude returned no text (stop_reason={response.stop_reason})")
+    return reply
+
+
+# ---------------------------------------------------------------- TTS
+
+
+def speak(
+    text: str,
+    *,
+    language: str | None = None,
+    settings: Settings | None = None,
+) -> bytes:
+    """Text in, mp3 bytes out."""
+    s = settings or default_settings()
+    if not s.tts_available:
+        raise PipelineError("ELEVENLABS_API_KEY or ELEVENLABS_VOICE_ID is not set")
+
+    body: dict[str, object] = {"text": text, "model_id": s.tts_model}
+    if language:
+        body["language_code"] = language
+    try:
+        resp = httpx.post(
+            f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{s.elevenlabs_voice_id}",
+            params={"output_format": TTS_OUTPUT_FORMAT},
+            headers={"xi-api-key": s.elevenlabs_api_key, "accept": "audio/mpeg"},
+            json=body,
+            timeout=HTTP_TIMEOUT,
+        )
+    except httpx.HTTPError as exc:
+        raise PipelineError(f"text-to-speech request failed: {exc!r}") from exc
+    if resp.status_code != 200:
+        raise PipelineError(f"text-to-speech HTTP {resp.status_code}: {resp.text[:500]}")
+    return resp.content

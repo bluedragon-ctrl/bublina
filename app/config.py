@@ -1,0 +1,108 @@
+"""Settings loaded from environment variables / a .env file.
+
+No web-framework imports here, so the same settings work for the
+FastAPI server and for a future Raspberry Pi script.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+PROMPTS_DIR = ROOT / "prompts"
+
+
+def _bool(value: str | None, default: bool) -> bool:
+    if value is None or value.strip() == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _int(value: str | None, default: int) -> int:
+    try:
+        return int(value) if value not in (None, "") else default
+    except ValueError:
+        return default
+
+
+def _choice(value: str | None, allowed: tuple[str, ...], default: str) -> str:
+    value = (value or "").strip().lower()
+    return value if value in allowed else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    anthropic_api_key: str = ""
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = ""
+
+    claude_model: str = "claude-haiku-5-5"
+    stt_model: str = "scribe_v3"
+    tts_model: str = "eleven_flash_v2_5"
+
+    assistant_name: str = "Bublina"
+    language: str = "cs"
+    max_reply_tokens: int = 300
+    max_history_turns: int = 10
+
+    max_turns_per_day: int = 50
+    count_blocked_turns: bool = True
+    count_text_only_turns: bool = True
+    timezone: str = "Europe/Prague"
+
+    parent_pin: str = ""
+    log_retention_days: int = 0
+
+    default_input: str = "voice"
+    default_reply: str = "spoken"
+
+    logs_dir: Path = field(default_factory=lambda: ROOT / "logs")
+    cache_dir: Path = field(default_factory=lambda: ROOT / "cache")
+    prompts_dir: Path = PROMPTS_DIR
+
+    @property
+    def tts_available(self) -> bool:
+        return bool(self.elevenlabs_api_key and self.elevenlabs_voice_id)
+
+    @property
+    def stt_available(self) -> bool:
+        return bool(self.elevenlabs_api_key)
+
+    @classmethod
+    def from_env(cls, env_file: str | os.PathLike | None = None) -> "Settings":
+        load_dotenv(env_file or ROOT / ".env", override=False)
+        e = os.environ.get
+        return cls(
+            anthropic_api_key=e("ANTHROPIC_API_KEY", ""),
+            elevenlabs_api_key=e("ELEVENLABS_API_KEY", ""),
+            elevenlabs_voice_id=e("ELEVENLABS_VOICE_ID", ""),
+            claude_model=e("CLAUDE_MODEL") or "claude-haiku-5-5",
+            stt_model=e("STT_MODEL") or "scribe_v3",
+            tts_model=e("TTS_MODEL") or "eleven_flash_v2_5",
+            assistant_name=e("ASSISTANT_NAME") or "Bublina",
+            language=(e("LANGUAGE") or "cs").strip().lower(),
+            max_reply_tokens=_int(e("MAX_REPLY_TOKENS"), 300),
+            max_history_turns=_int(e("MAX_HISTORY_TURNS"), 10),
+            max_turns_per_day=_int(e("MAX_TURNS_PER_DAY"), 50),
+            count_blocked_turns=_bool(e("COUNT_BLOCKED_TURNS"), True),
+            count_text_only_turns=_bool(e("COUNT_TEXT_ONLY_TURNS"), True),
+            timezone=e("TIMEZONE") or "Europe/Prague",
+            parent_pin=e("PARENT_PIN", ""),
+            log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
+            default_input=_choice(e("DEFAULT_INPUT"), ("voice", "text"), "voice"),
+            default_reply=_choice(e("DEFAULT_REPLY"), ("spoken", "text"), "spoken"),
+        )
+
+
+def load_system_prompt(settings: Settings) -> str:
+    text = (settings.prompts_dir / "system_prompt.md").read_text(encoding="utf-8")
+    return text.replace("{ASSISTANT_NAME}", settings.assistant_name).strip()
+
+
+def load_lines(settings: Settings) -> dict[str, dict[str, str]]:
+    """Fixed lines (error, goodbye, ...) per language."""
+    return json.loads((settings.prompts_dir / "lines.json").read_text(encoding="utf-8"))
