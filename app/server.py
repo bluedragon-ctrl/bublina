@@ -11,6 +11,7 @@ import logging
 import secrets
 import threading
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -50,7 +51,15 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
     assistant = Assistant(settings)
     parent_tokens: set[str] = set()
 
-    app = FastAPI(title=f"{settings.assistant_name} voice assistant", docs_url=None, redoc_url=None)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # Runs on real server start only (not on import), so tests never spend credits.
+        if warm_cache and settings.tts_available:
+            threading.Thread(target=assistant.warm_line_cache, daemon=True).start()
+        yield
+
+    app = FastAPI(title=f"{settings.assistant_name} voice assistant", docs_url=None,
+                  redoc_url=None, lifespan=lifespan)
     app.state.assistant = assistant
     app.state.settings = settings
 
@@ -58,8 +67,6 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         log.warning("ANTHROPIC_API_KEY is not set: every reply will be the 'oops' line")
     if not settings.tts_available:
         log.warning("ElevenLabs key/voice not set: voice input and spoken replies are off")
-    elif warm_cache:
-        threading.Thread(target=assistant.warm_line_cache, daemon=True).start()
 
     # ------------------------------------------------------------ sessions
 
