@@ -155,3 +155,44 @@ def test_language_helpers():
     assert pipeline.guess_language("Why is the sky blue?", "cs") == "en"
     assert pipeline.guess_language("Proč je nebe modré?", "cs") == "cs"
     assert pipeline.guess_language("Ahoj", "cs") == "cs"
+
+
+# ------------------------------------------------------------------ emotions
+
+
+@pytest.mark.parametrize("raw, emotion, text", [
+    ("[happy] Ahoj!", "happy", "Ahoj!"),
+    ("  [Excited]Wow, to je super!", "excited", "Wow, to je super!"),
+    ("[ caring ] To mě mrzí.", "caring", "To mě mrzí."),
+    ("Bez značky.", "neutral", "Bez značky."),
+    ("[angry] Neznámá značka.", "neutral", "Neznámá značka."),
+    ("[silly] Ha! [happy] Hádanka.", "silly", "Ha! Hádanka."),
+])
+def test_split_emotion(raw, emotion, text):
+    assert pipeline.split_emotion(raw) == (emotion, text)
+
+
+def test_think_full_returns_emotion_and_raw(s):
+    client = FakeClient(_msg(_text("[curious] Víš, proč je nebe modré?")))
+    reply = pipeline.think_full([], "x", settings=s, client=client)
+    assert reply.emotion == "curious"
+    assert reply.text == "Víš, proč je nebe modré?"
+    assert reply.raw == "[curious] Víš, proč je nebe modré?"
+    assert pipeline.think([], "x", settings=s, client=client) == "Víš, proč je nebe modré?"
+
+
+def test_think_trims_cut_off_sentence_after_tag(s):
+    client = FakeClient(_msg(_text("[excited] Slon je velký. Má dlouhý cho"), stop="max_tokens"))
+    reply = pipeline.think_full([], "x", settings=s, client=client)
+    assert (reply.emotion, reply.text) == ("excited", "Slon je velký.")
+
+
+def test_think_tag_only_reply_raises(s):
+    with pytest.raises(pipeline.PipelineError):
+        pipeline.think([], "x", settings=s, client=FakeClient(_msg(_text("[happy]"))))
+
+
+def test_system_prompt_lists_every_emotion(s):
+    prompt = pipeline._system_prompt(s)
+    for emotion in pipeline.EMOTIONS:
+        assert f"[{emotion}]" in prompt

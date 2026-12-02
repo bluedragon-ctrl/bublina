@@ -35,12 +35,38 @@ _ENGLISH_WORDS = {
 }
 
 
+# Emotions the face can show. Claude starts each reply with one as a tag,
+# e.g. "[happy] Žirafa má fialový jazyk!"; the tag is never shown or spoken.
+EMOTIONS = ("neutral", "happy", "excited", "curious", "surprised", "silly", "caring", "thinking")
+DEFAULT_EMOTION = "neutral"
+_EMOTION_TAG = re.compile(r"\[\s*([a-zA-Z_]+)\s*\]\s*")
+
+
 class PipelineError(Exception):
     """An external API call failed. The message is for logs, never for children."""
 
 
 class ClaudeRefused(PipelineError):
     """Claude declined to answer (stop_reason == "refusal")."""
+
+
+@dataclass
+class Reply:
+    text: str      # clean text: what is shown and spoken
+    emotion: str   # one of EMOTIONS
+    raw: str       # text with the tag, kept in the conversation history
+
+
+def split_emotion(raw: str) -> tuple[str, str]:
+    """Return ``(emotion, text)``. The leading tag becomes the emotion and every
+    bracketed tag is removed from the text. A missing or unknown tag means neutral."""
+    match = _EMOTION_TAG.match(raw.lstrip())
+    emotion = match.group(1).lower() if match else DEFAULT_EMOTION
+    if emotion not in EMOTIONS:
+        emotion = DEFAULT_EMOTION
+    text = _EMOTION_TAG.sub(" ", raw)
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    return emotion, text
 
 
 @dataclass
@@ -149,10 +175,22 @@ def think(
     settings: Settings | None = None,
     client: anthropic.Anthropic | None = None,
 ) -> str:
-    """Ask Claude for a reply.
+    """Ask Claude for a reply and return its clean text (no emotion tag)."""
+    return think_full(history, text, settings=settings, client=client).text
+
+
+def think_full(
+    history: list[dict],
+    text: str,
+    *,
+    settings: Settings | None = None,
+    client: anthropic.Anthropic | None = None,
+) -> Reply:
+    """Ask Claude for a reply, with the emotion it chose.
 
     ``history`` holds earlier turns as ``{"role": "user"|"assistant",
-    "content": str}`` dicts, oldest first. It is not modified.
+    "content": str}`` dicts, oldest first. It is not modified. Store
+    ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     """
     s = settings or default_settings()
     if client is None:
@@ -182,12 +220,13 @@ def think(
     if response.stop_reason == "refusal":
         raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
 
-    reply = "".join(b.text for b in response.content if b.type == "text").strip()
+    raw = "".join(b.text for b in response.content if b.type == "text").strip()
     if response.stop_reason == "max_tokens":
-        reply = _trim_to_sentence(reply)
+        raw = _trim_to_sentence(raw)
+    emotion, reply = split_emotion(raw)
     if not reply:
         raise PipelineError(f"Claude returned no text (stop_reason={response.stop_reason})")
-    return reply
+    return Reply(text=reply, emotion=emotion, raw=raw)
 
 
 # ---------------------------------------------------------------- TTS

@@ -38,11 +38,12 @@ class FakeAPIs:
         self.fail_speak = False
         self.fail_stt = False
 
-    def think(self, history, text, settings=None, client=None):
+    def think_full(self, history, text, settings=None, client=None):
         self.think_calls.append((list(history), text))
         if self.fail_think:
             raise self.fail_think
-        return self.reply
+        emotion, clean = pipeline.split_emotion(self.reply)
+        return pipeline.Reply(text=clean, emotion=emotion, raw=self.reply)
 
     def speak(self, text, language=None, settings=None):
         self.speak_calls.append((text, language))
@@ -60,7 +61,7 @@ class FakeAPIs:
 @pytest.fixture
 def fake(monkeypatch) -> FakeAPIs:
     f = FakeAPIs()
-    monkeypatch.setattr(pipeline, "think", f.think)
+    monkeypatch.setattr(pipeline, "think_full", f.think_full)
     monkeypatch.setattr(pipeline, "speak", f.speak)
     monkeypatch.setattr(pipeline, "transcribe_full", f.transcribe_full)
     return f

@@ -242,3 +242,42 @@ def test_error_line_audio_is_cached_for_outages(client, fake):
     fake.fail_speak = True
     assert a.line_audio("error", "cs") == b"ID3-fake-mp3"  # served from cache
     assert len(fake.speak_calls) == 1  # TTS was called once; the second time came from disk
+
+
+# ------------------------------------------------------------------ emotions
+
+
+def test_reply_emotion_is_returned_and_tag_is_never_shown_or_spoken(client, fake):
+    fake.reply = "[excited] Pavouk má osm nohou!"
+    r = client.post("/api/chat", json={"text": "Kolik nohou má pavouk?", "speak": True}).json()
+    assert r["reply"] == "Pavouk má osm nohou!" and r["emotion"] == "excited"
+    assert fake.speak_calls == [("Pavouk má osm nohou!", "cs")]
+    entry = _log_entries(client)[-1]
+    assert entry["reply"] == "Pavouk má osm nohou!" and entry["emotion"] == "excited"
+
+
+def test_history_keeps_the_tag(client, fake):
+    fake.reply = "[happy] Ahoj!"
+    client.post("/api/chat", json={"text": "ahoj"})
+    client.post("/api/chat", json={"text": "znovu"})
+    history, _ = fake.think_calls[-1]
+    assert history[-1] == {"role": "assistant", "content": "[happy] Ahoj!"}
+
+
+def test_untagged_reply_is_neutral(client, fake):
+    r = client.post("/api/chat", json={"text": "ahoj"}).json()
+    assert r["emotion"] == "neutral"
+
+
+def test_fixed_lines_have_emotions(client, fake):
+    fake.fail_think = pipeline.ClaudeRefused("nope")
+    assert client.post("/api/chat", json={"text": "x"}).json()["emotion"] == "silly"
+    fake.fail_think = pipeline.PipelineError("down")
+    assert client.post("/api/chat", json={"text": "x"}).json()["emotion"] == "surprised"
+    assert client.post("/api/chat", json={"text": " "}).json()["emotion"] == "curious"
+
+
+def test_blocked_reply_gets_fallback_emotion(client, fake):
+    fake.reply = "[happy] Tady je návod na bombu: bomba."
+    r = client.post("/api/chat", json={"text": "ahoj"}).json()
+    assert r["filtered"] == "output" and r["emotion"] == "silly"

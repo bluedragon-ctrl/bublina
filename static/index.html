@@ -34,20 +34,96 @@
 
   /* ---------- face ---------- */
   #face { width: min(42vw, 220px); height: min(42vw, 220px); margin-top: .2rem; flex: none; }
-  #face .blob { fill: var(--state); transition: fill .3s; transform-origin: 100px 100px;
+  /* Two layers: body[data-state] (idle/listening/thinking/speaking) drives motion,
+     body[data-emotion] (from Claude's tag) drives eyes, brows, cheeks and head tilt.
+     #face[data-mouth] picks which mouth shape is visible (set from JS). */
+  #face { overflow: visible; }
+  #face * { transform-box: fill-box; transform-origin: center; }
+  #face #head { transform-box: view-box; transform-origin: 100px 110px; transition: transform .45s cubic-bezier(.3,1.6,.5,1); }
+  #face .blob { fill: var(--state); transition: fill .3s; transform-box: view-box; transform-origin: 100px 100px;
                 animation: wobble 6s ease-in-out infinite; }
   body[data-state="speaking"] #face .blob { animation: wobble 1.2s ease-in-out infinite; }
   body[data-state="thinking"] #face .blob { animation: wobble 2.5s ease-in-out infinite; }
-  #face .eye { fill: #fff; } #face .pupil { fill: var(--ink); animation: blink 4s infinite; transform-origin: center; transform-box: fill-box; }
-  body[data-state="thinking"] #face .pupil { animation: look 1.5s ease-in-out infinite alternate; }
-  #face .mouth { fill: var(--ink); transform-origin: 100px 128px; transform-box: view-box; }
-  body[data-state="speaking"] #face .mouth { animation: talk .22s ease-in-out infinite alternate; }
-  body[data-state="listening"] #face .mouth { transform: scale(.6, .5); }
+
+  #face .white { fill: #fff; } #face .pupil { fill: var(--ink); } #face .shine { fill: #fff; }
+  #face .eye, #face .pupils, #face .brow { transition: transform .3s ease; }
+  #face .lid { transition: transform .07s; }
+  #face.blink .lid { transform: scaleY(.1); }
+  #face .eye-open, #face .eye-arc, #face .cheek, #face .mouth > *, #face .dots { transition: opacity .2s; }
+  #face .eye-arc { opacity: 0; }
+  #face .stroke { fill: none; stroke: var(--ink); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
+  #face .cheek { fill: #ff7aa8; opacity: 0; }
+  #face .tongue { fill: #ff6b8b; }
+  #face .m-open, #face .m-grin { fill: var(--ink); }
+
+  /* mouths */
+  #face .mouth > * { opacity: 0; }
+  #face[data-mouth="open"] .m-open, #face[data-mouth="soft"] .m-soft, #face[data-mouth="smile"] .m-smile,
+  #face[data-mouth="grin"] .m-grin, #face[data-mouth="o"] .m-o, #face[data-mouth="flat"] .m-flat,
+  #face[data-mouth="silly"] .m-silly { opacity: 1; }
+  #face .m-open { transform-box: view-box; transform-origin: 100px 128px; }
+  #face[data-mouth="open"] .m-open { animation: talk .22s ease-in-out infinite alternate; }
+  #face.lipsync[data-mouth="open"] .m-open { animation: none;
+    transform: scale(calc(.85 + var(--open, 0) * .3), calc(.15 + var(--open, 0) * 1.05)); }
+
+  /* thinking: look around + thought dots */
+  #face .dots circle { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+  #face .dots { opacity: 0; }
+  body[data-state="thinking"] #face .dots { opacity: 1; }
+  body[data-state="thinking"] #face .dots circle { animation: dot 1.2s ease-in-out infinite; }
+  #face .dots circle:nth-child(2) { animation-delay: .2s !important; }
+  #face .dots circle:nth-child(3) { animation-delay: .4s !important; }
+  body[data-state="thinking"] #face .pupils { animation: look 1.5s ease-in-out infinite alternate; }
+  body[data-state="listening"] #face .brow { transform: translateY(-6px); }
+  body[data-state="listening"] #face .eye { transform: scale(1.06); }
+
+  /* emotions */
+  body[data-emotion="happy"] #face .eye-open { opacity: 0; }
+  body[data-emotion="happy"] #face .eye-arc { opacity: 1; }
+  body[data-emotion="happy"] #face .brow { transform: translateY(-4px); }
+  body[data-emotion="happy"] #face .cheek { opacity: .55; }
+
+  body[data-emotion="excited"] #face .eye { transform: scale(1.14); }
+  body[data-emotion="excited"] #face .brow { transform: translateY(-9px); }
+  body[data-emotion="excited"] #face .cheek { opacity: .6; }
+  body[data-emotion="excited"] #face #head { animation: bounce .5s ease-in-out 3; }
+
+  body[data-emotion="curious"] #face #head { transform: rotate(-7deg); }
+  body[data-emotion="curious"] #face .brow.R { transform: translateY(-10px) rotate(10deg); }
+  body[data-emotion="curious"] #face .pupils { transform: translate(4px, -4px); }
+
+  body[data-emotion="surprised"] #face .eye { transform: scale(1.2); }
+  body[data-emotion="surprised"] #face .pupil { transform: scale(.7); }
+  body[data-emotion="surprised"] #face .brow { transform: translateY(-13px); }
+
+  body[data-emotion="silly"] #face #head { animation: wiggle .7s ease-in-out 2; transform: rotate(5deg); }
+  body[data-emotion="silly"] #face .L .eye-open { opacity: 0; }
+  body[data-emotion="silly"] #face .L .eye-arc { opacity: 1; }
+  body[data-emotion="silly"] #face .brow.L { transform: translateY(-3px) rotate(-8deg); }
+  body[data-emotion="silly"] #face .brow.R { transform: translateY(-9px) rotate(8deg); }
+  body[data-emotion="silly"] #face .cheek { opacity: .5; }
+
+  body[data-emotion="caring"] #face #head { transform: rotate(5deg); }
+  body[data-emotion="caring"] #face .eye { transform: scaleY(.86); }
+  body[data-emotion="caring"] #face .brow.L { transform: translate(2px, -4px) rotate(-22deg); }
+  body[data-emotion="caring"] #face .brow.R { transform: translate(-2px, -4px) rotate(22deg); }
+  body[data-emotion="caring"] #face .cheek { opacity: .35; }
+
+  body[data-emotion="thinking"] #face .pupils { transform: translate(-5px, -6px); }
+  body[data-emotion="thinking"] #face .brow.L { transform: translateY(-8px) rotate(-6deg); }
+  body[data-emotion="thinking"] #face .brow.R { transform: translateY(2px); }
+  body[data-emotion="thinking"] #face .m-flat { transform: translateX(6px) rotate(-6deg); }
+
   @keyframes wobble { 0%,100% { transform: scale(1) rotate(0deg); } 33% { transform: scale(1.04,.97) rotate(2deg); }
                       66% { transform: scale(.97,1.03) rotate(-2deg); } }
-  @keyframes blink { 0%,92%,100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
-  @keyframes look { from { transform: translateX(-4px); } to { transform: translateX(4px); } }
+  @keyframes look { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
   @keyframes talk { from { transform: scale(1, .25); } to { transform: scale(1.1, 1.15); } }
+  @keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px) scale(1.03); } }
+  @keyframes wiggle { 0%,100% { transform: rotate(5deg); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(9deg); } }
+  @keyframes dot { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+  @media (prefers-reduced-motion: reduce) {
+    #face #head, #face .blob, #face .dots circle { animation: none !important; }
+  }
 
   /* ---------- chat ---------- */
   #chat { flex: 1 1 auto; width: min(100%, 760px); overflow-y: auto; padding: .5rem 1rem;
@@ -94,7 +170,7 @@
   #settings .note { color: #888; font-size: .8rem; }
 </style>
 </head>
-<body data-state="idle">
+<body data-state="idle" data-emotion="neutral">
   <header>
     <h1 id="title">Bublina</h1>
     <div>
@@ -117,11 +193,37 @@
     <div class="note" id="settings-note"></div>
   </div>
 
-  <svg id="face" viewBox="0 0 200 200" aria-hidden="true">
-    <path class="blob" d="M100 12c40 0 78 22 84 62s-10 84-44 102-82 14-108-16S6 74 30 44 60 12 100 12z"/>
-    <ellipse class="eye" cx="72" cy="88" rx="17" ry="20"/><ellipse class="eye" cx="128" cy="88" rx="17" ry="20"/>
-    <circle class="pupil" cx="75" cy="92" r="8"/><circle class="pupil" cx="131" cy="92" r="8"/>
-    <ellipse class="mouth" cx="100" cy="128" rx="20" ry="12"/>
+  <svg id="face" viewBox="0 0 200 200" aria-hidden="true" data-mouth="soft">
+    <g id="head">
+      <path class="blob" d="M100 12c40 0 78 22 84 62s-10 84-44 102-82 14-108-16S6 74 30 44 60 12 100 12z"/>
+      <ellipse class="cheek" cx="50" cy="118" rx="12" ry="7"/><ellipse class="cheek" cx="150" cy="118" rx="12" ry="7"/>
+      <g class="eye L">
+        <g class="lid"><g class="eye-open">
+          <ellipse class="white" cx="72" cy="88" rx="17" ry="20"/>
+          <g class="pupils"><circle class="pupil" cx="75" cy="92" r="8"/><circle class="shine" cx="72" cy="89" r="2.5"/></g>
+        </g></g>
+        <path class="eye-arc stroke" d="M57 93 Q72 74 87 93"/>
+      </g>
+      <g class="eye R">
+        <g class="lid"><g class="eye-open">
+          <ellipse class="white" cx="128" cy="88" rx="17" ry="20"/>
+          <g class="pupils"><circle class="pupil" cx="131" cy="92" r="8"/><circle class="shine" cx="128" cy="89" r="2.5"/></g>
+        </g></g>
+        <path class="eye-arc stroke" d="M113 93 Q128 74 143 93"/>
+      </g>
+      <path class="brow L stroke" d="M58 61 Q72 54 86 60"/>
+      <path class="brow R stroke" d="M114 60 Q128 54 142 61"/>
+      <g class="mouth">
+        <ellipse class="m-open" cx="100" cy="128" rx="20" ry="12"/>
+        <path class="m-soft stroke" d="M86 127 Q100 138 114 127"/>
+        <path class="m-smile stroke" d="M78 122 Q100 146 122 122"/>
+        <path class="m-grin" d="M76 119 Q100 124 124 119 Q120 149 100 149 Q80 149 76 119 Z"/>
+        <ellipse class="m-o" cx="100" cy="131" rx="8" ry="10"/>
+        <path class="m-flat stroke" d="M88 131 Q100 133 112 129"/>
+        <g class="m-silly"><path class="tongue" d="M100 131 q0 15 9 15 q9 0 9 -15 z"/><path class="stroke" d="M80 124 Q100 140 122 126"/></g>
+      </g>
+    </g>
+    <g class="dots"><circle cx="158" cy="34" r="4"/><circle cx="172" cy="23" r="6"/><circle cx="188" cy="11" r="8"/></g>
   </svg>
 
   <main id="chat" aria-live="polite"></main>
@@ -169,7 +271,42 @@
     talk.textContent = next === "idle" ? t.talk : t[next];
     talk.disabled = next === "thinking";
     $("send").disabled = next === "thinking" || next === "listening";
+    updateMouth();
+    if (next === "idle" && emotion !== "neutral") holdEmotion();
   }
+
+  // ---------------------------------------------------------------- face
+  // The emotion comes from Claude's reply; it stays while speaking and for a
+  // few seconds afterwards, then the face relaxes back to neutral.
+  const face = $("face");
+  const EMOTIONS = ["neutral", "happy", "excited", "curious", "surprised", "silly", "caring", "thinking"];
+  const MOUTHS = { neutral: "soft", happy: "smile", excited: "grin", curious: "o", surprised: "o",
+                   silly: "silly", caring: "soft", thinking: "flat" };
+  const EMOTION_HOLD_MS = 4500;
+  let emotion = "neutral", emotionTimer = null;
+
+  function updateMouth() {
+    face.dataset.mouth = state === "speaking" ? "open" : state === "listening" ? "o"
+                       : state === "thinking" ? "flat" : MOUTHS[emotion] || "soft";
+  }
+  function setEmotion(next) {
+    clearTimeout(emotionTimer);
+    emotion = EMOTIONS.includes(next) ? next : "neutral";
+    body.dataset.emotion = emotion;
+    updateMouth();
+  }
+  function holdEmotion() {
+    clearTimeout(emotionTimer);
+    emotionTimer = setTimeout(() => { if (state === "idle") setEmotion("neutral"); }, EMOTION_HOLD_MS);
+  }
+
+  (function blinkLoop() {
+    setTimeout(() => {
+      face.classList.add("blink");
+      setTimeout(() => face.classList.remove("blink"), 130);
+      blinkLoop();
+    }, 2200 + Math.random() * 4000);
+  })();
 
   function addBubble(kind, text, extra) {
     const div = document.createElement("div");
@@ -214,6 +351,8 @@
   const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
   let unlocked = false;
   function unlockAudio() {
+    setupLipSync();
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     if (unlocked) return;
     unlocked = true;
     player.src = SILENCE;
@@ -224,13 +363,62 @@
     player.removeAttribute("src");
     if (state === "speaking") setState("idle");
   }
+  let audioUrl = null;
   function playAudio(b64) {
+    // A blob: URL (not data:) keeps the audio same-origin, so the analyser can read it.
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
     return new Promise((resolve) => {
       player.onended = player.onerror = () => resolve();
-      player.src = "data:audio/mpeg;base64," + b64;
+      player.src = audioUrl;
       setState("speaking");
-      player.play().catch(() => resolve());
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      player.play().then(startLipSync).catch(() => resolve());
     }).then(() => { if (state === "speaking") setState("idle"); });
+  }
+
+  // ---------------------------------------------------------------- lip sync
+  // The mouth opens as wide as the voice is loud. If Web Audio is missing (or
+  // stays silent), the CSS "talk" animation is used instead.
+  let audioCtx = null, analyser = null, samples = null, lipFrame = 0;
+  function setupLipSync() {
+    if (audioCtx || !(window.AudioContext || window.webkitAudioContext)) return;
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      samples = new Uint8Array(analyser.fftSize);
+      const source = audioCtx.createMediaElementSource(player);
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    } catch (e) {
+      console.warn("lip sync off:", e);
+      audioCtx = analyser = null;
+    }
+  }
+  function startLipSync() {
+    cancelAnimationFrame(lipFrame);
+    if (!analyser) return;
+    let open = 0, heard = false;
+    const started = performance.now();
+    const tick = () => {
+      if (state !== "speaking") { face.classList.remove("lipsync"); face.style.removeProperty("--open"); return; }
+      analyser.getByteTimeDomainData(samples);
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) { const v = (samples[i] - 128) / 128; sum += v * v; }
+      const level = Math.min(1, Math.sqrt(sum / samples.length) * 5);
+      if (level > 0.02) heard = true;
+      open += (level - open) * (level > open ? 0.6 : 0.3);  // open fast, close a bit slower
+      if (heard) {
+        face.classList.add("lipsync");
+        face.style.setProperty("--open", open.toFixed(3));
+      } else if (performance.now() - started > 600) {
+        face.classList.remove("lipsync");  // nothing readable: keep the CSS animation
+      }
+      lipFrame = requestAnimationFrame(tick);
+    };
+    lipFrame = requestAnimationFrame(tick);
   }
 
   // ---------------------------------------------------------------- turns
@@ -242,6 +430,7 @@
       else pendingBubble.remove();
     }
     addBubble("bot", data.reply || t.oops, data.filtered === "error" ? "oops" : "");
+    setEmotion(data.emotion || "neutral");
     if (data.audio_base64) await playAudio(data.audio_base64);
     else setState("idle");
   }
@@ -249,6 +438,7 @@
   function oops(pendingBubble) {
     if (pendingBubble) pendingBubble.remove();
     addBubble("bot", t.oops, "oops");
+    setEmotion("surprised");
     setState("idle");
   }
 
@@ -257,6 +447,7 @@
     if (!text || state === "thinking") return;
     stopSpeaking();
     unlockAudio();
+    setEmotion("neutral");
     addBubble("child", text);
     setState("thinking");
     try {
@@ -305,6 +496,7 @@
     holding = true;
     stopSpeaking();
     unlockAudio();
+    setEmotion("neutral");
     const mime = pickMime();
     if (!mime || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       holding = false; addBubble("bot", t.mic, "oops"); return;
@@ -365,6 +557,7 @@
   // ---------------------------------------------------------------- new conversation
   $("new").addEventListener("click", async () => {
     stopSpeaking();
+    setEmotion("neutral");
     chat.innerHTML = "";
     try { await fetch("/api/reset", { method: "POST" }); } catch (e) { console.error(e); }
   });
