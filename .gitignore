@@ -1,0 +1,12 @@
+# secrets and runtime data
+.env
+logs/
+cache/
+certs/
+*.pem
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

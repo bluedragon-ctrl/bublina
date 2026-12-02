@@ -1,0 +1,46 @@
+# Blocklist: one word or phrase per line. Lines starting with # are comments.
+# Matching ignores upper/lower case and diacritics ("zabít" == "zabit")
+# and works on whole words. End an entry with * to match any ending,
+# which helps with Czech word forms: "zabi*" matches zabit, zabiju, zabije...
+# Multi-word phrases are fine: "jak zabit"
+
+# --- English ---
+kill*
+murder*
+suicide
+sex*
+porn*
+naked
+nude
+drug*
+cocaine
+heroin
+gun
+guns
+bomb*
+fuck*
+shit*
+bitch*
+asshole*
+
+# --- Czech ---
+zabi*
+zabij*
+vrazd*
+sebevrazd*
+porno*
+nahy
+naha
+nahou
+drog*
+kokain*
+heroin*
+pistol*
+zbran*
+bomb*
+kurv*
+pic*
+prdel*
+hovn*
+srac*
+cura*
