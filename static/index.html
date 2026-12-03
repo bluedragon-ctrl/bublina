@@ -216,6 +216,22 @@
             color: #fff; cursor: pointer; padding: 0; }
   .replay:hover { background: rgba(255,255,255,.4); }
   .replay svg { width: 20px; height: 20px; }
+  /* tool cards: "Bublina used a tool" between the question and the answer */
+  .row.tool { padding-left: calc(42px + .5rem); }
+  .toolcard { max-width: min(88%, 540px); background: #fffbe8; border: 3px dashed #ffb627; border-radius: 1.2rem;
+              padding: .5rem .9rem .55rem; box-shadow: 0 4px 0 rgba(43,34,80,.08); color: var(--ink);
+              user-select: text; -webkit-user-select: text; }
+  .toolcard.err { border-color: #ff8a3d; background: #fff2ea; }
+  .tool-head { display: flex; align-items: center; gap: .45rem; font-size: 1rem; font-weight: 600; opacity: .8; }
+  .tool-head .icon { font-size: 1.35rem; }
+  .tool-main { font-size: clamp(1.2rem, 3.2vw, 1.5rem); font-weight: 600; margin: .15rem 0; }
+  .tool-call { display: block; font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+               font-size: .8rem; opacity: .6; word-break: break-word; }
+  .tool-why-btn { margin-left: auto; flex: none; width: 28px; height: 28px; border-radius: 50%; border: none;
+                  background: #ffb627; color: #fff; font: inherit; font-weight: 700; cursor: pointer; padding: 0; }
+  .tool-why { display: none; margin: .35rem 0 .2rem; padding: .5rem .7rem; background: #fff; border-radius: .8rem;
+              font-size: 1rem; font-weight: 500; line-height: 1.3; }
+  .toolcard.why-open .tool-why { display: block; }
   @keyframes pop { from { transform: translateY(10px) scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
 
   /* ---------- controls: small talk button in the corner ---------- */
@@ -367,20 +383,38 @@
           newConv: "Znovu", newConvTitle: "Nový rozhovor", placeholder: "Napiš otázku…", send: "Pošli",
           replay: "Přehrát znovu", hint: "Drž tlačítko nebo <kbd>mezerník</kbd>",
           status: { idle: "Ahoj! Na co se chceš zeptat?", listening: "Poslouchám tě…",
-                    thinking: "Hmm, přemýšlím…", speaking: "Povídám…" } },
+                    thinking: "Hmm, přemýšlím…", speaking: "Povídám…" },
+          tool: { used: "použila nástroj", calculate: "Kalkulačka", random: "Náhoda", days: "Kalendář",
+                  get_weather: "Počasí", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
+                  randomMain: (a, b, r) => `Náhodné číslo od ${a} do ${b}: ${r}`,
+                  daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
+                  whyTitle: "Co je nástroj?",
+                  why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
+                       "přesně a počasí zjistí, jak je venku. Bez nástroje by Bublina jen odhadovala. " +
+                       "Velké chatboty to dělají úplně stejně!" } },
     en: { talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…",
           oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
           newConv: "Again", newConvTitle: "New conversation", placeholder: "Type a question…", send: "Send",
           replay: "Play again", hint: "Hold the button or <kbd>space</kbd>",
           status: { idle: "Hi! What do you want to ask?", listening: "I'm listening…",
-                    thinking: "Hmm, let me think…", speaking: "Talking…" } },
+                    thinking: "Hmm, let me think…", speaking: "Talking…" },
+          tool: { used: "used a tool", calculate: "Calculator", random: "Random number", days: "Calendar",
+                  get_weather: "Weather", other: "Tool", failed: "The tool couldn't do this one.",
+                  randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
+                  daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
+                  whyTitle: "What is a tool?",
+                  why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
+                       "right, and the weather tool checks what it's like outside. Without tools Bublina could " +
+                       "only guess. Big chatbots work the same way!" } },
   };
   const BOT_AVATAR = '<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="72" cy="90" r="16" fill="#fff"/>' +
     '<circle cx="128" cy="90" r="16" fill="#fff"/><path d="M75 125 Q100 150 125 125" fill="none" stroke="#fff" ' +
     'stroke-width="12" stroke-linecap="round"/></svg>';
   const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
     'stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
-  const KEEP_FRESH = 2;  // rows that stay fully visible; older ones fade
+  const KEEP_FRESH = 2;  // rows that stay fully visible when there is no question yet
+  const TOOL_ICONS = { calculate: "🧮", random: "🎲", days: "📅", get_weather: "🌤️", other: "🔧" };
+  const TOOL_PAUSE_MS = 600;  // time to notice each tool card before the answer appears
   let t = UI.cs;
   let config = { default_input: "voice", default_reply: "spoken", voice_available: true, speech_available: true };
   let mode = { input: "voice", reply: "spoken" };
@@ -457,10 +491,76 @@
     (bubble.closest(".row") || bubble).remove();
     fadeOld();
   }
+  // Everything from the latest question on stays bright (question, tool cards, answer).
   function fadeOld() {
-    const rows = chat.querySelectorAll(".row");
-    rows.forEach((r, i) => r.classList.toggle("old", i < rows.length - KEEP_FRESH));
+    const rows = Array.from(chat.querySelectorAll(".row"));
+    let fresh = rows.map((r) => r.classList.contains("child")).lastIndexOf(true);
+    if (fresh < 0) fresh = rows.length - KEEP_FRESH;
+    rows.forEach((r, i) => r.classList.toggle("old", i < fresh));
   }
+
+  // ---------------------------------------------------------------- tool cards
+  // Shows which tool Claude called, with what, and what came back: a friendly
+  // line on top and the real call underneath, the way programmers see it.
+  const pretty = (expr) => String(expr).replace(/\*\*/g, "^").replace(/\*/g, "×")
+                                         .replace(/(^|[^/])\/(?!\/)/g, "$1÷");
+  function describeTool(call) {
+    const input = call.input || {};
+    if (call.name === "calculate") {
+      const expr = String(input.expression || "").trim();
+      let m = expr.match(/^random\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)$/);
+      if (m) return { kind: "random", main: t.tool.randomMain(m[1], m[2], call.result) };
+      m = expr.match(/^days_until\(\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?\)$/);
+      if (m) return { kind: "days", main: t.tool.daysMain(m[1], m[2], call.result) };
+      return { kind: "calculate", main: `${pretty(expr)} = ${call.result}` };
+    }
+    if (call.name === "get_weather") return { kind: "get_weather", main: call.result };
+    return { kind: "other", main: call.result };
+  }
+  function addToolCard(call) {
+    const row = document.createElement("div");
+    row.className = "row tool";
+    const card = document.createElement("div");
+    card.className = "toolcard" + (call.ok === false ? " err" : "");
+    const info = describeTool(call);
+
+    const head = document.createElement("div");
+    head.className = "tool-head";
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    icon.textContent = TOOL_ICONS[info.kind] || TOOL_ICONS.other;
+    const label = document.createElement("span");
+    label.textContent = `${config.assistant_name || "Bublina"} ${t.tool.used}: ${t.tool[info.kind] || t.tool.other}`;
+    const whyBtn = document.createElement("button");
+    whyBtn.type = "button";
+    whyBtn.className = "tool-why-btn";
+    whyBtn.textContent = "?";
+    whyBtn.title = t.tool.whyTitle;
+    whyBtn.setAttribute("aria-label", t.tool.whyTitle);
+    whyBtn.addEventListener("click", () => card.classList.toggle("why-open"));
+    head.append(icon, label, whyBtn);
+    const why = document.createElement("div");
+    why.className = "tool-why";
+    why.textContent = t.tool.why;
+
+    const main = document.createElement("div");
+    main.className = "tool-main";
+    main.textContent = call.ok === false ? t.tool.failed : info.main;
+
+    const code = document.createElement("code");
+    code.className = "tool-call";
+    const args = Object.entries(call.input || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+    // When the friendly line already is the result, don't print it twice.
+    const shown = call.ok !== false && info.main === call.result;
+    code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
+
+    card.append(head, why, main, code);
+    row.append(card);
+    chat.appendChild(row);
+    fadeOld();
+    chat.scrollTop = chat.scrollHeight;
+  }
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   function addReplay(bubble, url) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -597,6 +697,10 @@
     if (pendingBubble) {
       if (data.transcript) { pendingBubble.textContent = data.transcript; pendingBubble.classList.remove("pending"); }
       else removeBubble(pendingBubble);
+    }
+    for (const call of Array.isArray(data.tools) ? data.tools : []) {
+      addToolCard(call);
+      await sleep(TOOL_PAUSE_MS);
     }
     const botBubble = addBubble("bot", data.reply || t.oops, data.filtered === "error" ? "oops" : "");
     setEmotion(data.emotion || "neutral");

@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import functools
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import anthropic
 import httpx
 
+from . import tools
 from .config import Settings, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
@@ -39,6 +40,8 @@ _ENGLISH_WORDS = {
 # e.g. "[happy] Žirafa má fialový jazyk!"; the tag is never shown or spoken.
 EMOTIONS = ("neutral", "happy", "excited", "curious", "surprised", "silly", "caring", "thinking")
 DEFAULT_EMOTION = "neutral"
+# Tool rounds per turn: each one is another Claude call while the child waits.
+MAX_TOOL_ROUNDS = 2
 _EMOTION_TAG = re.compile(r"\[\s*([a-zA-Z_]+)\s*\]\s*")
 
 
@@ -55,6 +58,7 @@ class Reply:
     text: str      # clean text: what is shown and spoken
     emotion: str   # one of EMOTIONS
     raw: str       # text with the tag, kept in the conversation history
+    tools: list[tools.ToolCall] = field(default_factory=list)  # tools used, in order
 
 
 def split_emotion(raw: str) -> tuple[str, str]:
@@ -199,26 +203,41 @@ def think_full(
         client = _anthropic_client(s.anthropic_api_key)
 
     messages = [*history, {"role": "user", "content": text}]
-    try:
-        response = client.messages.create(
+    # The base prompt is cached; the date line changes every minute.
+    system = f"{_system_prompt(s)}\n\n{tools.date_line(s)}"
+    tool_defs = tools.definitions(s)
+    calls: list[tools.ToolCall] = []
+
+    for round_no in range(MAX_TOOL_ROUNDS + 1):
+        request: dict = dict(
             model=s.claude_model,
             max_tokens=s.max_reply_tokens,
-            system=_system_prompt(s),
+            system=system,
             messages=messages,
             # Short spoken answers: no thinking, low effort = lowest latency,
             # and the whole max_tokens budget goes to the answer itself.
             thinking={"type": "disabled"},
             output_config={"effort": "low"},
         )
-    except anthropic.RateLimitError as exc:
-        raise PipelineError(f"Claude rate limited: {exc}") from exc
-    except anthropic.APIStatusError as exc:
-        raise PipelineError(f"Claude HTTP {exc.status_code}: {exc.message}") from exc
-    except anthropic.APIConnectionError as exc:
-        raise PipelineError(f"Claude connection error: {exc}") from exc
+        if tool_defs:
+            request["tools"] = tool_defs
+            if round_no == MAX_TOOL_ROUNDS:  # out of rounds: answer with what you have
+                request["tool_choice"] = {"type": "none"}
+        response = _create(client, request)
 
-    if response.stop_reason == "refusal":
-        raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
+        if response.stop_reason == "refusal":
+            raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
+        uses = [b for b in response.content if b.type == "tool_use"]
+        if response.stop_reason != "tool_use" or not uses:
+            break
+        results = []
+        for block in uses:
+            call = tools.run(block.name, block.input, s)
+            calls.append(call)
+            results.append({"type": "tool_result", "tool_use_id": block.id,
+                            "content": call.result, "is_error": not call.ok})
+        messages = [*messages, {"role": "assistant", "content": response.content},
+                    {"role": "user", "content": results}]
 
     raw = "".join(b.text for b in response.content if b.type == "text").strip()
     if response.stop_reason == "max_tokens":
@@ -226,7 +245,18 @@ def think_full(
     emotion, reply = split_emotion(raw)
     if not reply:
         raise PipelineError(f"Claude returned no text (stop_reason={response.stop_reason})")
-    return Reply(text=reply, emotion=emotion, raw=raw)
+    return Reply(text=reply, emotion=emotion, raw=raw, tools=calls)
+
+
+def _create(client: anthropic.Anthropic, request: dict):
+    try:
+        return client.messages.create(**request)
+    except anthropic.RateLimitError as exc:
+        raise PipelineError(f"Claude rate limited: {exc}") from exc
+    except anthropic.APIStatusError as exc:
+        raise PipelineError(f"Claude HTTP {exc.status_code}: {exc.message}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise PipelineError(f"Claude connection error: {exc}") from exc
 
 
 # ---------------------------------------------------------------- TTS

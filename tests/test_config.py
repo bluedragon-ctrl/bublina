@@ -28,3 +28,15 @@ def test_fixed_lines_exist_in_both_languages():
     assert keys <= set(lines["cs"]) and keys <= set(lines["en"])
     assert lines["en"]["goodbye"] == "Time for a break, see you tomorrow!"
     assert lines["en"]["error"] == "Oops, my ears got tangled, try again!"
+
+
+def test_weather_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("WEATHER_PLACE", " Brno ")
+    monkeypatch.setenv("WEATHER_LATITUDE", "49,19")  # Czech decimal comma is fine
+    monkeypatch.setenv("WEATHER_LONGITUDE", "16.61")
+    s = Settings.from_env(tmp_path / "missing.env")
+    assert (s.weather_place, s.weather_latitude, s.weather_longitude) == ("Brno", 49.19, 16.61)
+    monkeypatch.setenv("WEATHER_LATITUDE", "")
+    monkeypatch.setenv("WEATHER_LONGITUDE", "nonsense")
+    s = Settings.from_env(tmp_path / "missing.env")
+    assert s.weather_latitude is None and s.weather_longitude is None

@@ -196,3 +196,80 @@ def test_system_prompt_lists_every_emotion(s):
     prompt = pipeline._system_prompt(s)
     for emotion in pipeline.EMOTIONS:
         assert f"[{emotion}]" in prompt
+
+
+# ------------------------------------------------------------------ tools
+
+
+def _tool_use(name, tool_input, id_="tu_1"):
+    return SimpleNamespace(type="tool_use", name=name, input=tool_input, id=id_)
+
+
+class ScriptedClient:
+    """Returns the given responses in order and records every request."""
+
+    def __init__(self, *responses):
+        self.requests, self._responses = [], list(responses)
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.requests.append(kwargs)
+        return self._responses.pop(0)
+
+
+def test_think_runs_calculator_and_returns_tool_calls(s):
+    client = ScriptedClient(
+        _msg(_tool_use("calculate", {"expression": "347 * 28"}), stop="tool_use"),
+        _msg(_text("[excited] To je devět tisíc sedm set šestnáct!")),
+    )
+    reply = pipeline.think_full([], "Kolik je 347 krát 28?", settings=s, client=client)
+    assert reply.text == "To je devět tisíc sedm set šestnáct!" and reply.emotion == "excited"
+    [call] = reply.tools
+    assert (call.name, call.input, call.result, call.ok) == (
+        "calculate", {"expression": "347 * 28"}, "9716", True)
+
+    first, second = client.requests
+    assert [t["name"] for t in first["tools"]] == ["calculate"]  # no weather configured
+    assert "tool_choice" not in first
+    assistant_turn, results_turn = second["messages"][-2:]
+    assert assistant_turn["role"] == "assistant"
+    assert results_turn == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "tu_1", "content": "9716", "is_error": False}]}
+    assert len(first["messages"]) == 1  # the request list itself was not mutated
+
+
+def test_think_sends_tool_errors_back_to_claude(s):
+    client = ScriptedClient(
+        _msg(_tool_use("calculate", {"expression": "1/0"}), stop="tool_use"),
+        _msg(_text("[thinking] Nulou dělit nejde!")),
+    )
+    reply = pipeline.think_full([], "x", settings=s, client=client)
+    assert reply.tools[0].ok is False
+    result = client.requests[1]["messages"][-1]["content"][0]
+    assert result["is_error"] is True and result["content"].startswith("error:")
+
+
+def test_think_stops_offering_tools_after_max_rounds(s):
+    loop = [_msg(_tool_use("calculate", {"expression": "1+1"}, f"tu_{i}"), stop="tool_use")
+            for i in range(pipeline.MAX_TOOL_ROUNDS)]
+    client = ScriptedClient(*loop, _msg(_text("[happy] Dva!")))
+    reply = pipeline.think_full([], "x", settings=s, client=client)
+    assert reply.text == "Dva!" and len(reply.tools) == pipeline.MAX_TOOL_ROUNDS
+    assert len(client.requests) == pipeline.MAX_TOOL_ROUNDS + 1
+    assert client.requests[-1]["tool_choice"] == {"type": "none"}
+    assert all("tool_choice" not in r for r in client.requests[:-1])
+
+
+def test_think_offers_weather_when_configured(s):
+    import dataclasses
+    s2 = dataclasses.replace(s, weather_place="Brno", weather_latitude=49.2, weather_longitude=16.6)
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    reply = pipeline.think_full([], "x", settings=s2, client=client)
+    assert reply.tools == []
+    assert [t["name"] for t in client.kwargs["tools"]] == ["calculate", "get_weather"]
+
+
+def test_system_prompt_ends_with_date_line(s):
+    client = FakeClient(_msg(_text("Ahoj!")))
+    pipeline.think([], "Jaký je dnes den?", settings=s, client=client)
+    assert client.kwargs["system"].splitlines()[-1].startswith("Right now it is ")
