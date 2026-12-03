@@ -5,9 +5,10 @@ Recordings for the sound tool, named after the sound's id in
 is synthesized in the browser (`static/js/sounds.js`), so this folder may be
 empty.
 
-Make recordings with ElevenLabs: `python scripts/make_sounds.py`, or add your
-own. Use only recordings you may share (your own, CC0 or public domain) and
+Fetch CC0 recordings from Freesound and choose among them:
+`python scripts/fetch_freesound.py` (it also fills the table below), make
+recordings with ElevenLabs: `python scripts/make_sounds.py`, or add your own. Use only recordings you may share (your own, CC0 or public domain) and
 note where each came from below.
 
-| Sound | Source | Licence |
-|---|---|---|
+| Sound | Source | Author | Licence |
+|---|---|---|---|

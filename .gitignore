@@ -10,3 +10,6 @@ certs/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Freesound candidates (scripts/fetch_freesound.py)
+candidates/
