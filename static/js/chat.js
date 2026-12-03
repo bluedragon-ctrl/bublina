@@ -1,0 +1,137 @@
+// The chat window: message rows, tool cards and replay buttons.
+
+const chat = document.getElementById("chat");
+const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
+  'stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
+const KEEP_FRESH = 2;  // rows that stay fully visible when there is no question yet
+const icon = (paths) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ' +
+  `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const TOOL_ICONS = {
+  calculate: icon('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01' +
+                  'M8 16h.01M12 16h.01M16 16h.01"/>'),
+  random: icon('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M12 12h.01M9 15h.01M15 15h.01"/>'),
+  days: icon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+  get_weather: icon('<circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1"/>' +
+                    '<path d="M9 20h8a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1.6A3.2 3.2 0 0 0 9 20z"/>'),
+  lookup_encyclopedia: icon('<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v16H5.5A1.5 1.5 0 0 0 4 20.5z"/>' +
+                            '<path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20v-3"/><path d="M8 7h8M8 11h6"/>'),
+  other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
+};
+
+// Each message is a row holding one bubble: Bublina's on the left, the child's on
+// the right. Returns the bubble element.
+export function addBubble(kind, text, extra) {
+  const row = document.createElement("div");
+  row.className = `row ${kind}`;
+  const div = document.createElement("div");
+  div.className = `bubble${extra ? " " + extra : ""}`;
+  div.textContent = text;
+  row.append(div);
+  chat.appendChild(row);
+  fadeOld();
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+export function removeBubble(bubble) {
+  (bubble.closest(".row") || bubble).remove();
+  fadeOld();
+}
+
+export function clearChat() {
+  chat.innerHTML = "";
+}
+
+// Everything from the latest question on stays bright (question, tool cards, answer).
+function fadeOld() {
+  const rows = Array.from(chat.querySelectorAll(".row"));
+  let fresh = rows.map((r) => r.classList.contains("child")).lastIndexOf(true);
+  if (fresh < 0) fresh = rows.length - KEEP_FRESH;
+  rows.forEach((r, i) => r.classList.toggle("old", i < fresh));
+}
+
+// ---------------------------------------------------------------- tool cards
+// Shows which tool Claude called, with what, and what came back: a friendly
+// line on top and the real call underneath, the way programmers see it.
+const pretty = (expr) => String(expr).replace(/\*\*/g, "^").replace(/\*/g, "×")
+                                       .replace(/(^|[^/])\/(?!\/)/g, "$1÷");
+
+function describeTool(call, t) {
+  const input = call.input || {};
+  if (call.name === "calculate") {
+    const expr = String(input.expression || "").trim();
+    let m = expr.match(/^random\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)$/);
+    if (m) return { kind: "random", main: t.tool.randomMain(m[1], m[2], call.result) };
+    m = expr.match(/^days_until\(\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?\)$/);
+    if (m) return { kind: "days", main: t.tool.daysMain(m[1], m[2], call.result) };
+    return { kind: "calculate", main: `${pretty(expr)} = ${call.result}` };
+  }
+  if (call.name === "get_weather") return { kind: "get_weather", main: call.result };
+  if (call.name === "lookup_encyclopedia") {
+    // First line: "Title (description)"; the rest: the article's first paragraph.
+    const [head, ...rest] = String(call.result || "").split("\n");
+    return { kind: "lookup_encyclopedia", main: head, text: rest.join(" ").trim(), hideResult: true };
+  }
+  return { kind: "other", main: call.result };
+}
+
+export function addToolCard(call, t, assistantName) {
+  const row = document.createElement("div");
+  row.className = "row tool";
+  const card = document.createElement("div");
+  card.className = "toolcard" + (call.ok === false ? " err" : "");
+  const info = describeTool(call, t);
+
+  const head = document.createElement("div");
+  head.className = "tool-head";
+  const iconEl = document.createElement("span");
+  iconEl.className = "icon";
+  iconEl.innerHTML = TOOL_ICONS[info.kind] || TOOL_ICONS.other;
+  const label = document.createElement("span");
+  label.textContent = `${assistantName} ${t.tool.used}: ${t.tool[info.kind] || t.tool.other}`;
+  const whyBtn = document.createElement("button");
+  whyBtn.type = "button";
+  whyBtn.className = "tool-why-btn";
+  whyBtn.textContent = "?";
+  whyBtn.title = t.tool.whyTitle;
+  whyBtn.setAttribute("aria-label", t.tool.whyTitle);
+  whyBtn.addEventListener("click", () => card.classList.toggle("why-open"));
+  head.append(iconEl, label, whyBtn);
+  const why = document.createElement("div");
+  why.className = "tool-why";
+  why.textContent = t.tool.why;
+
+  const main = document.createElement("div");
+  main.className = "tool-main";
+  main.textContent = call.ok === false ? t.tool.failed : info.main;
+
+  const text = document.createElement("div");
+  text.className = "tool-text";
+  if (call.ok !== false && info.text) text.textContent = info.text;
+
+  const code = document.createElement("code");
+  code.className = "tool-call";
+  const args = Object.entries(call.input || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+  // When the friendly lines already show the result, don't print it twice.
+  const shown = call.ok !== false && (info.hideResult || info.main === call.result);
+  code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
+
+  card.append(head, why, main);
+  if (text.textContent) card.append(text);
+  card.append(code);
+  row.append(card);
+  chat.appendChild(row);
+  fadeOld();
+  chat.scrollTop = chat.scrollHeight;
+}
+
+export function addReplay(bubble, label, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "replay";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.innerHTML = REPLAY_ICON;
+  btn.addEventListener("click", onClick);
+  bubble.appendChild(btn);
+}
