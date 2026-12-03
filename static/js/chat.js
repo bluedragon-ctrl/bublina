@@ -212,17 +212,19 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   iconEl.innerHTML = TOOL_ICONS[info.kind] || (info.game ? TOOL_ICONS.game : TOOL_ICONS.other);
   const label = document.createElement("span");
   label.textContent = `${assistantName} ${t.tool.used}: ${t.tool[info.kind] || t.tool.other}`;
-  const whyBtn = document.createElement("button");
-  whyBtn.type = "button";
-  whyBtn.className = "tool-why-btn";
-  whyBtn.textContent = "?";
-  whyBtn.title = t.tool.whyTitle;
-  whyBtn.setAttribute("aria-label", t.tool.whyTitle);
-  whyBtn.addEventListener("click", () => card.classList.toggle("why-open"));
-  head.append(iconEl, label, whyBtn);
-  const why = document.createElement("div");
-  why.className = "tool-why";
-  why.textContent = t.tool.why;
+  // "?" shows the real call underneath, the way programmers see it.
+  const detailsBtn = document.createElement("button");
+  detailsBtn.type = "button";
+  detailsBtn.className = "tool-details-btn";
+  detailsBtn.textContent = "?";
+  detailsBtn.title = t.tool.details;
+  detailsBtn.setAttribute("aria-label", t.tool.details);
+  detailsBtn.setAttribute("aria-expanded", "false");
+  detailsBtn.addEventListener("click", () => {
+    const open = card.classList.toggle("details-open");
+    detailsBtn.setAttribute("aria-expanded", String(open));
+  });
+  head.append(iconEl, label, detailsBtn);
 
   const main = document.createElement("div");
   main.className = "tool-main";
@@ -240,7 +242,7 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   const shown = call.ok !== false && (info.hideResult || info.main === call.result);
   code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
 
-  card.append(head, why);
+  card.append(head);
   if (main.textContent) card.append(main);
   if (call.ok !== false && info.picture) {
     // The server rebuilt the SVG from safe shapes; as an <img> it cannot run anything either.

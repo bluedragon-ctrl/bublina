@@ -104,7 +104,7 @@ To preview a sky, add `?sky=phase-weather` to the address, for example <http://l
 
 ## Tools
 
-Claude can call small programs ("tools") when it needs an exact answer. The page shows each call as a yellow card between the question and the answer, with a friendly line on top and the real call underneath, for example `calculate(expression="347 * 28") → "9716"`. The **?** on the card explains to the child what a tool is. Big chatbots work the same way.
+Claude can call small programs ("tools") when it needs an exact answer. The page shows each call as a yellow card between the question and the answer, with a friendly line on top. The **?** on the card shows the real call underneath, for example `calculate(expression="347 * 28") → "9716"` or `draw_picture(title="Liška")`. Big chatbots work the same way.
 
 - **Date and time** are not a tool: one line with the current day, date and time (in `TIMEZONE`) is added to the end of the system prompt on every request.
 - **Calculator** (`calculate`): `+ - * / // % **`, parentheses, `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, plus:
