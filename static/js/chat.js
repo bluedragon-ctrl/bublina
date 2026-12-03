@@ -16,6 +16,7 @@ const TOOL_ICONS = {
                     '<path d="M9 20h8a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1.6A3.2 3.2 0 0 0 9 20z"/>'),
   lookup_encyclopedia: icon('<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v16H5.5A1.5 1.5 0 0 0 4 20.5z"/>' +
                             '<path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20v-3"/><path d="M8 7h8M8 11h6"/>'),
+  draw_picture: icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
 };
 
@@ -75,6 +76,10 @@ function describeTool(call, t) {
     const [head, ...rest] = String(call.result || "").split("\n");
     return { kind: "lookup_encyclopedia", main: head, text: rest.join(" ").trim(), hideResult: true };
   }
+  if (call.name === "draw_picture") {
+    const title = String(input.title || "").trim();
+    return { kind: "draw_picture", main: title && title !== "?" ? title : "", picture: call.picture, hideResult: true };
+  }
   return { kind: "other", main: call.result };
 }
 
@@ -119,7 +124,16 @@ export function addToolCard(call, t, assistantName) {
   const shown = call.ok !== false && (info.hideResult || info.main === call.result);
   code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
 
-  card.append(head, why, main);
+  card.append(head, why);
+  if (main.textContent) card.append(main);
+  if (call.ok !== false && info.picture) {
+    // The server rebuilt the SVG from safe shapes; as an <img> it cannot run anything either.
+    const img = document.createElement("img");
+    img.className = "tool-picture";
+    img.alt = info.main || t.tool.draw_picture;
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(info.picture);
+    card.append(img);
+  }
   if (text.textContent) card.append(text);
   card.append(code);
   row.append(card);

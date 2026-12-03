@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia
+                                                    └───┘ calculator, weather, encyclopedia, drawing
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -72,6 +72,7 @@ Open <http://localhost:8000>.
 | `WEATHER_PLACE` | – | Town name for the weather tool, e.g. `Praha`. |
 | `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | – | The town's coordinates. Leave them empty to turn the weather tool off. |
 | `ENCYCLOPEDIA` | `true` | Offer the Wikipedia tool (`false` turns it off). |
+| `DRAWING` | `true` | Offer the drawing tool. Set `false` on a device without a screen. |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -113,6 +114,10 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Safety:** the search words, article titles and every sentence pass through the blocklist *before* Claude sees them. An unsuitable article is skipped (the next search hit is tried), and unsuitable sentences are dropped. Pages that list several meanings of a word are skipped too.
   - **Privacy:** only Claude's short search words are sent, with the User-Agent from `.env`. No pictures are loaded.
   - It is free and needs no key. Answers are cached for a day. If Wikipedia is down or slow (over 5 s for the whole lookup), Bublina says she can't find out right now.
+- **Drawing** (`draw_picture`): Claude draws a simple picture (a 100×100 canvas, a few flat shapes with thick outlines) when the child asks, or for an "I draw, you guess" game. The picture is written as SVG in the tool's input, in the same Claude call, so no extra API call is made. It costs about 300–600 output tokens, a few hundredths of a cent, and adds 2–4 s to the turn.
+  - **Security:** Claude's SVG is never shown as it is. `clean_svg` parses it and builds a new SVG from allowed shapes (`circle ellipse rect line polyline polygon path g`) and attributes (numbers, colours, simple `transform`) only. Scripts, links, styles, text, images and `<!DOCTYPE>` are removed or rejected. The page shows the result as an `<img>`, where an SVG cannot run anything anyway. The limits are 4,000 characters and 40 shapes.
+  - While the drawing tool is offered, the reply budget grows by 1,200 tokens so a picture fits. The spoken text is then capped in code instead. A picture that is cut off anyway is not shown, and Bublina says it didn't work out.
+  - Bublina can't see her earlier pictures, so "make it blue" means a new drawing. Pictures are logged, and the parent page shows them.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
 

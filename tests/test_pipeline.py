@@ -45,7 +45,8 @@ def test_think_sends_history_prompt_and_low_latency_settings(s):
     assert pipeline.think(history, "Kdo jsi?", settings=s, client=client) == "Ahoj!"
     kw = client.kwargs
     assert kw["model"] == "claude-haiku-5-5"
-    assert kw["max_tokens"] == 300
+    # the drawing tool is offered, so the budget has room for a picture
+    assert kw["max_tokens"] == 300 + pipeline.DRAWING_EXTRA_TOKENS
     assert kw["messages"][-1] == {"role": "user", "content": "Kdo jsi?"}
     assert kw["messages"][:2] == history
     assert kw["thinking"] == {"type": "disabled"}
@@ -267,7 +268,8 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
 
     first, second = client.requests
     # no weather configured
-    assert [t["name"] for t in first["tools"]] == ["calculate", "lookup_encyclopedia"]
+    assert [t["name"] for t in first["tools"]] == [
+        "calculate", "lookup_encyclopedia", "draw_picture"]
     assert "tool_choice" not in first
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
@@ -306,7 +308,7 @@ def test_think_offers_weather_when_configured(s):
     reply = pipeline.think_full([], "x", settings=s2, client=client)
     assert reply.tools == []
     assert [t["name"] for t in client.kwargs["tools"]] == [
-        "calculate", "get_weather", "lookup_encyclopedia"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture"]
 
 
 def test_system_prompt_ends_with_date_line(s):
@@ -337,3 +339,66 @@ def test_tool_rounds_keep_at_most_one_message_breakpoint(s):
     marks = [b for m in last if isinstance(m["content"], list) for b in m["content"]
              if isinstance(b, dict) and "cache_control" in b]
     assert len(marks) == 1 and marks[0] is last[-1]["content"][-1]
+
+
+# ------------------------------------------------------------------ drawing
+
+CAT = ('<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="orange" '
+       'stroke="#333" stroke-width="2"/></svg>')
+
+
+def test_think_draws_a_picture(s):
+    client = ScriptedClient(
+        _msg(_tool_use("draw_picture", {"title": "kočka", "svg": CAT}), stop="tool_use"),
+        _msg(_text("[happy] Tady je kočička!")),
+    )
+    reply = pipeline.think_full([], "Nakresli kočku", settings=s, client=client)
+    assert reply.text == "Tady je kočička!"
+    [call] = reply.tools
+    assert call.ok and call.input == {"title": "kočka"}
+    assert call.picture.startswith('<svg xmlns="http://www.w3.org/2000/svg"')
+    assert '<circle cx="50" cy="50" r="30" fill="orange"' in call.picture
+    # The last round offers no tools, so it gets the normal reply budget again.
+    first, second = client.requests
+    assert first["max_tokens"] == second["max_tokens"] == 300 + pipeline.DRAWING_EXTRA_TOKENS
+
+
+def test_last_round_uses_normal_budget(s):
+    loop = [_msg(_tool_use("calculate", {"expression": "1+1"}, f"tu_{i}"), stop="tool_use")
+            for i in range(pipeline.MAX_TOOL_ROUNDS)]
+    client = ScriptedClient(*loop, _msg(_text("[happy] Dva!")))
+    pipeline.think_full([], "x", settings=s, client=client)
+    assert client.requests[-1]["max_tokens"] == 300
+
+
+def test_cut_off_picture_is_not_drawn_and_claude_explains(s):
+    client = ScriptedClient(
+        _msg(_tool_use("draw_picture", {"title": "drak"}), stop="max_tokens"),
+        _msg(_text("[caring] Obrázek se mi tentokrát nepovedl.")),
+    )
+    reply = pipeline.think_full([], "Nakresli draka", settings=s, client=client)
+    assert reply.text == "Obrázek se mi tentokrát nepovedl."
+    [call] = reply.tools
+    assert (call.name, call.ok, call.picture) == ("draw_picture", False, None)
+    second = client.requests[1]
+    assert second["tool_choice"] == {"type": "none"}
+    assert second["max_tokens"] == 300
+    assert second["messages"][-1] == {"role": "system", "content": pipeline.PICTURE_CUT_OFF_NOTE}
+    assert second["messages"][-2] == {"role": "user", "content": "Nakresli draka"}
+
+
+def test_long_text_is_capped_when_budget_was_raised(s):
+    long = "[happy] " + "Ahoj kamaráde. " * 200
+    client = FakeClient(_msg(_text(long)))
+    reply = pipeline.think_full([], "x", settings=s, client=client)
+    assert len(reply.text) <= 300 * pipeline.REPLY_CHARS_PER_TOKEN
+    assert reply.text.endswith(".")
+
+
+def test_drawing_can_be_turned_off(s):
+    import dataclasses
+    off = dataclasses.replace(s, drawing_enabled=False)
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "x", settings=off, client=client)
+    assert "draw_picture" not in [t["name"] for t in client.kwargs["tools"]]
+    assert client.kwargs["max_tokens"] == 300

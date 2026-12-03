@@ -57,3 +57,13 @@ def test_parent_shows_day_stats_and_cost(make_client, fake):
     assert "$0.0800" in r.text and "(83% read from the prompt cache)" in r.text
     chars = len(fake.reply)  # spoken once, the second time it came from the cache
     assert f"{chars:,} characters ≈ ${chars / 1000 * 0.3:.3f}" in r.text
+
+
+def test_parent_sees_drawn_pictures_as_images(client, fake):
+    from app.tools import ToolCall
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle r="5"/></svg>'
+    fake.tools = [ToolCall("draw_picture", {"title": "kolečko"}, "shown", True, 1, picture=svg)]
+    client.post("/api/chat", json={"text": "Nakresli kolečko"})
+    r = client.post("/parent/login", data={"pin": "4321"})
+    assert '<img class="pic"' in r.text
+    assert "data:image/svg+xml,%3Csvg%20xmlns" in r.text and "<circle" not in r.text

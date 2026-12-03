@@ -13,6 +13,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -52,6 +53,15 @@ class SpeakRequest(BaseModel):
     reply_id: str = ""
 
 
+def _picture_html(svg) -> str:
+    """A drawing from the log as a small image. As an <img>, an SVG cannot run
+    anything; it was also cleaned (tools.clean_svg) before it was logged."""
+    if not isinstance(svg, str) or not svg.startswith("<svg"):
+        return ""
+    return (f'<br><img class="pic" alt="" width="96" height="96" '
+            f'src="data:image/svg+xml,{quote(svg, safe="")}">')
+
+
 def _result_json(result: TurnResult) -> dict:
     body: dict = {
         "reply": result.reply,
@@ -62,7 +72,8 @@ def _result_json(result: TurnResult) -> dict:
     }
     if result.tools and not result.filtered:
         # Shown to the child as "tool cards": how bigger chatbots work, too.
-        body["tools"] = [{k: call.get(k) for k in ("name", "input", "result", "ok")}
+        body["tools"] = [{k: call.get(k) for k in ("name", "input", "result", "ok", "picture")
+                          if k in call}
                          for call in result.tools]
     if result.audio:
         body["audio_base64"] = base64.b64encode(result.audio).decode("ascii")
@@ -252,6 +263,7 @@ def _page(title: str, body: str) -> str:
  table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid #ddd;padding:.4rem;
  text-align:left;vertical-align:top}} th{{background:#f4f4f8}} .f{{background:#fff3e0}}
  .muted{{color:#777;font-size:.85em}}
+ .pic{{border:1px solid #ddd;border-radius:6px;background:#fff;margin-top:4px}}
  .stats{{background:#f4f4f8;border-radius:8px;padding:.7rem 1rem;margin:1rem 0;line-height:1.6}} input,button,select{{font-size:1rem;padding:.4rem}}
 </style></head><body>{body}</body></html>"""
 
@@ -280,7 +292,7 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
         tools_html = "".join(
             f'<br><span class="muted">🔧 {e(str(c.get("name")))}('
             f'{e(", ".join(f"{k}={v!r}" for k, v in (c.get("input") or {}).items()))})'
-            f' → {e(str(c.get("result")))}</span>'
+            f' → {e(str(c.get("result")))}</span>{_picture_html(c.get("picture"))}'
             for c in item.get("tools") or [] if isinstance(c, dict)
         )
         rows.append(

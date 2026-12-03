@@ -430,3 +430,14 @@ def test_read_aloud_only_speaks_this_sessions_replies(make_client, fake):
 def test_no_read_aloud_without_elevenlabs(make_client, fake):
     c = make_client(elevenlabs_api_key="", elevenlabs_voice_id="")
     assert "reply_id" not in c.post("/api/chat", json={"text": "Ahoj"}).json()
+
+
+def test_drawn_picture_is_returned_and_logged(client, fake):
+    from app.tools import ToolCall
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle r="5"/></svg>'
+    fake.reply = "[happy] Tady je kolečko!"
+    fake.tools = [ToolCall("draw_picture", {"title": "kolečko"}, "shown", True, 1, picture=svg)]
+    r = client.post("/api/chat", json={"text": "Nakresli kolečko"}).json()
+    assert r["tools"] == [{"name": "draw_picture", "input": {"title": "kolečko"},
+                           "result": "shown", "ok": True, "picture": svg}]
+    assert _log_entries(client)[0]["tools"][0]["picture"] == svg
