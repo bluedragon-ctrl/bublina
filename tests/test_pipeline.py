@@ -59,6 +59,40 @@ def test_think_sends_history_prompt_and_low_latency_settings(s):
     assert len(history) == 2  # not mutated
 
 
+def test_think_puts_memory_notes_between_prompt_and_date(s):
+    client = FakeClient(_msg(_text("Ahoj!")))
+    pipeline.think([], "x", summary="- Child is Ema.", settings=s, client=client)
+    base, notes, date = client.kwargs["system"]
+    assert "cache_control" in base and "cache_control" not in notes
+    assert notes["text"].startswith(pipeline.SUMMARY_HEADER)
+    assert notes["text"].endswith("- Child is Ema.")
+    assert date["text"] == client.kwargs["system"][-1]["text"]
+
+
+def test_summarize_sends_old_notes_and_quoted_conversation(s):
+    client = FakeClient(_msg(_text("- Child is Ema.\n- Likes cats.")))
+    messages = [{"role": "user", "content": "Jsem Ema"},
+                {"role": "assistant", "content": "[happy] Ahoj Emo!"}]
+    notes, usage = pipeline.summarize("- Old note.", messages, settings=s, client=client)
+    assert notes == "- Child is Ema.\n- Likes cats."
+    kw = client.kwargs
+    assert kw["max_tokens"] == pipeline.SUMMARY_MAX_TOKENS
+    assert "memory notes for Bublina" in kw["system"]
+    assert "{ASSISTANT_NAME}" not in kw["system"]
+    prompt = kw["messages"][0]["content"]
+    assert "- Old note." in prompt
+    assert "Child: Jsem Ema" in prompt and "Bublina: Ahoj Emo!" in prompt
+    assert "[happy]" not in prompt
+    assert len(messages) == 2
+
+
+def test_summarize_drops_cut_off_line_and_rejects_empty(s):
+    client = FakeClient(_msg(_text("- One.\n- Tw"), stop="max_tokens"))
+    assert pipeline.summarize("", [], settings=s, client=client)[0] == "- One."
+    with pytest.raises(pipeline.PipelineError):
+        pipeline.summarize("", [], settings=s, client=FakeClient(_msg(_text("  "))))
+
+
 def test_think_reads_text_blocks_by_type(s):
     thinking = SimpleNamespace(type="thinking", thinking="", signature="x")
     client = FakeClient(_msg(thinking, _text("Jedna. "), _text("Dvě.")))

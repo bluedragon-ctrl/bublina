@@ -75,7 +75,8 @@ def test_text_only_mode_works_with_only_anthropic_key(make_client, fake):
     assert fake.speak_calls == []
 
 
-def test_session_cookie_and_history_are_kept_and_trimmed(client, fake):
+def test_session_cookie_and_history_are_kept_and_trimmed(make_client, fake):
+    client = make_client(summarize_history=False)
     for i in range(4):
         client.post("/api/chat", json={"text": f"otazka {i}"})
     assert "bublina_sid" in client.cookies
@@ -84,6 +85,64 @@ def test_session_cookie_and_history_are_kept_and_trimmed(client, fake):
     # MAX_HISTORY_TURNS=2 -> last 2 exchanges = 4 messages
     assert [m["content"] for m in history if m["role"] == "user"] == ["otazka 1", "otazka 2"]
     assert len(history) == 4
+
+
+def test_old_turns_are_folded_into_memory_notes(make_client, fake):
+    c = make_client(max_history_turns=4, max_turns_per_day=0)
+    for i in range(5):
+        c.post("/api/chat", json={"text": f"otazka {i}"})
+    # 5 exchanges > 4: all but the newest 2 are summarized
+    assert len(fake.summaries) == 1
+    old_notes, folded = fake.summaries[0]
+    assert old_notes == ""
+    assert [m["content"] for m in folded if m["role"] == "user"] == [
+        "otazka 0", "otazka 1", "otazka 2"]
+    c.post("/api/chat", json={"text": "otazka 5"})
+    history, _ = fake.think_calls[-1]
+    assert [m["content"] for m in history if m["role"] == "user"] == ["otazka 3", "otazka 4"]
+    assert fake.summary_seen[-1] == fake.summary_text
+    memory = [x for x in _log_entries(c) if x["input_mode"] == "memory"]
+    assert len(memory) == 1 and memory[0]["reply"] == fake.summary_text
+    assert memory[0]["counted"] is False and memory[0]["usage"]["input_tokens"] == 100
+
+
+def test_notes_are_updated_not_replaced_from_scratch(make_client, fake):
+    c = make_client(max_history_turns=2, max_turns_per_day=0)
+    for i in range(5):
+        c.post("/api/chat", json={"text": f"otazka {i}"})
+    assert len(fake.summaries) == 2
+    assert fake.summaries[1][0] == fake.summary_text  # old notes go into the next summary
+
+
+def test_failed_summary_drops_old_turns_like_before(make_client, fake):
+    fake.fail_summary = pipeline.PipelineError("claude down")
+    c = make_client(max_history_turns=2)
+    for i in range(4):
+        c.post("/api/chat", json={"text": f"otazka {i}"})
+    history, _ = fake.think_calls[-1]
+    assert [m["content"] for m in history if m["role"] == "user"] == ["otazka 1", "otazka 2"]
+    assert fake.summary_seen[-1] == ""
+    assert not [x for x in _log_entries(c) if x["input_mode"] == "memory"]
+
+
+def test_new_conversation_forgets_the_notes(make_client, fake):
+    c = make_client(max_history_turns=2)
+    for i in range(3):
+        c.post("/api/chat", json={"text": f"otazka {i}"})
+    c.post("/api/reset")
+    c.post("/api/chat", json={"text": "znovu"})
+    assert fake.summary_seen[-1] == "" and fake.think_calls[-1][0] == []
+
+
+def test_memory_notes_are_not_counted_as_turns(make_client, fake):
+    from app.server import day_stats
+    c = make_client(max_history_turns=2)
+    for i in range(3):
+        c.post("/api/chat", json={"text": f"otazka {i}"})
+    a = c.app.state.assistant
+    st = day_stats(_log_entries(c), a.settings)
+    assert st["turns"] == 3 and st["memory"] == 1 and st["read_aloud"] == 0
+    assert st["tokens"]["input_tokens"] >= 100  # the summary's cost is included
 
 
 def test_sessions_are_separate(make_client, fake):

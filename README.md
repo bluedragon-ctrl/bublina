@@ -63,7 +63,8 @@ Open <http://localhost:8000>.
 | `ASSISTANT_NAME` | `Bublina` | Name used in the prompt and on the page. |
 | `LANGUAGE` | `cs` | Main language. English is always accepted too. |
 | `MAX_REPLY_TOKENS` | `300` | Hard cap on reply length. The prompt already keeps replies to 1–3 sentences. |
-| `MAX_HISTORY_TURNS` | `10` | How many earlier exchanges Claude remembers. |
+| `MAX_HISTORY_TURNS` | `10` | How many earlier exchanges Claude sees word for word. |
+| `SUMMARIZE_HISTORY` | `true` | Fold older exchanges into short memory notes instead of forgetting them (`false` = simply forget them). |
 | `MAX_TURNS_PER_DAY` | `50` | Daily limit for the whole server (`0` = no limit). It survives restarts. |
 | `COUNT_BLOCKED_TURNS` | `true` | Blocked questions count toward the limit. |
 | `COUNT_TEXT_ONLY_TURNS` | `true` | Text-only replies count toward the limit. |
@@ -84,7 +85,7 @@ Open <http://localhost:8000>.
 - **Talk:** hold the big button or the space bar, speak, then let go. The button's label and Bublina's face show what is happening: listening (ripples, raised brows), thinking (thought dots) and speaking (moving mouth). Pressing again while it speaks stops the speech.
 - **Greeting:** Bublina's first chat line says hello for the time of day. It only lives in the page: it isn't sent to Claude and doesn't count as a turn.
 - **Gear icon ⚙︎** (top right): *Input* Voice/Text, *Reply* Spoken/Text only, and *Sky* Live/Always night. Every input and reply combination works and they all share the same history, safety checks, limit and log.
-- **↺ New conversation** clears what Bublina remembers.
+- **↺ New conversation** clears what Bublina remembers, memory notes included.
 - **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took. A box on top sums up the day: turns, blocked questions, which tools were used, Claude tokens (and how much came from the prompt cache), characters of speech, and roughly what the day cost.
 
 ## The sky
@@ -123,6 +124,7 @@ Claude may use tools at most twice per turn. Each use adds a second Claude call,
 ## Changing the prompt and the blocklist
 
 - **`prompts/system_prompt.md`** is the master prompt. `{ASSISTANT_NAME}` is replaced from `.env`. Restart the server after editing.
+- **`prompts/summary_prompt.md`** tells Claude how to write the memory notes about older turns (what to keep, at most about 8 lines). Restart the server after editing.
 - **`prompts/blocklist.txt`** has one word or phrase per line, in Czech or English. Matching ignores upper/lower case and diacritics and only matches whole words. End a word with `*` to match any ending, which handles Czech word forms (`zabi*` matches *zabít, zabiju, zabije*). Keep wildcards specific: `bomb*` would also block *bombóny*.
   - If the **child's** text matches, Claude is skipped and Bublina gently changes the subject.
   - If **Claude's** reply matches, it is replaced with a safe fallback line.
@@ -130,7 +132,7 @@ Claude may use tools at most twice per turn. Each use adds a second Claude call,
 
 ## Logs and privacy
 
-Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, any `tools` Claude used (name, input, result), Claude's token `usage`, and `tts_chars` (characters sent to ElevenLabs; missing when the audio came from the cache). A read-aloud request is logged too, with `input_mode` `read_aloud`; it never counts toward the limit. Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
+Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, any `tools` Claude used (name, input, result), Claude's token `usage`, and `tts_chars` (characters sent to ElevenLabs; missing when the audio came from the cache). A read-aloud request is logged too, with `input_mode` `read_aloud`; it never counts toward the limit. When older exchanges are folded into memory notes, the new notes are logged too, with `input_mode` `memory`, the notes as the reply, and their token `usage`; they never count toward the limit. Conversation history and notes live only in server memory and are lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
 
 The console prints how long each step took:
 
@@ -172,7 +174,7 @@ The tests fake every external API, so they run offline and cost nothing.
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
 app/tools.py      the calculator, the weather and the date line for the prompt
 app/sky.py        time of day and weather for the page's background (/api/sky)
-app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, logging
+app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter
 app/turnlog.py    JSON-lines log files
 app/server.py     FastAPI routes, session cookie, /parent page
@@ -180,7 +182,7 @@ app/config.py     settings from .env
 static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
 static/js/        main.js (talk, audio, recording), chat.js, face.js, sky.js, i18n.js (texts): plain ES modules, no build step
-prompts/          system prompt, blocklist, fixed lines
+prompts/          system prompt, memory-notes prompt, blocklist, fixed lines
 ```
 
 ## Moving to a server
