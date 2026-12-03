@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import anthropic
 import httpx
 
-from . import apitrace, tools
+from . import apitrace, tools, wordgame
 from .config import Settings, load_summary_prompt, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
@@ -237,6 +237,7 @@ def think_full(
     summary: str = "",
     settings: Settings | None = None,
     client: anthropic.Anthropic | None = None,
+    game: wordgame.Slot | None = None,
 ) -> Reply:
     """Ask Claude for a reply, with the emotion it chose.
 
@@ -244,8 +245,11 @@ def think_full(
     "content": str}`` dicts, oldest first. It is not modified. Store
     ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     ``summary`` holds the memory notes about older turns (see ``summarize``).
+    ``game`` holds the conversation's word game: the word_game tool changes it,
+    and while a game is going on Claude is told how it stands.
     """
     s = settings or default_settings()
+    game = game if game is not None else wordgame.Slot()
     client = _client_for(s, client)
 
     messages = [*history, {"role": "user", "content": text}]
@@ -257,6 +261,8 @@ def think_full(
     ]
     if summary.strip():
         system.append({"type": "text", "text": SUMMARY_HEADER + summary.strip()})
+    if s.word_game_enabled and (line := game.prompt_line()):
+        system.append({"type": "text", "text": line})
     system.append({"type": "text", "text": tools.date_line(s)})
     tool_defs = tools.definitions(s)
     calls: list[tools.ToolCall] = []
@@ -307,7 +313,7 @@ def think_full(
             break
         results = []
         for block in uses:
-            call = tools.run(block.name, block.input, s)
+            call = tools.run(block.name, block.input, s, game)
             calls.append(call)
             apitrace.note("tool", name=call.name, input=call.input, result=call.result,
                           ok=call.ok, ms=call.ms)

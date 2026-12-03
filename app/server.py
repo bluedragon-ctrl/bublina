@@ -74,7 +74,7 @@ def _result_json(result: TurnResult) -> dict:
     if result.tools and not result.filtered:
         # Shown to the child as "tool cards": how bigger chatbots work, too.
         body["tools"] = [{k: call.get(k) for k in ("name", "input", "result", "ok", "picture",
-                                                    "music", "sound")
+                                                    "music", "sound", "game")
                           if k in call}
                          for call in result.tools]
     if result.audio:

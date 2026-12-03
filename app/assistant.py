@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import apitrace, pipeline
+from . import apitrace, pipeline, wordgame
 from .config import Settings, load_lines
 from .safety import Blocklist, TurnLimiter
 from .turnlog import TurnLog
@@ -55,6 +55,7 @@ class _Session:
     # reply_id -> (text, language): only these may be spoken on request, so the
     # read-aloud endpoint can't be used to make ElevenLabs say anything else.
     speakable: dict[str, tuple[str, str]] = field(default_factory=dict)
+    game: wordgame.Slot = field(default_factory=wordgame.Slot)  # the word game, if any
 
 
 class SessionStore:
@@ -134,6 +135,11 @@ class SessionStore:
                 return  # history changed meanwhile (trimmed by the safety net)
             session.summary = notes
             session.history = session.history[len(folded):]
+
+    def game(self, sid: str) -> wordgame.Slot:
+        """The session's word game slot (one turn at a time changes it)."""
+        with self._lock:
+            return self._sessions.setdefault(sid, _Session()).game
 
     def remember_reply(self, sid: str, text: str, language: str) -> str:
         reply_id = secrets.token_urlsafe(8)
@@ -423,7 +429,8 @@ class Assistant:
         t0 = time.perf_counter()
         try:
             answer = pipeline.think_full(history, text, summary=summary,
-                                         settings=self.settings)
+                                         settings=self.settings,
+                                         game=self.sessions.game(sid))
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
             usage = dict(getattr(answer, "usage", None) or {})

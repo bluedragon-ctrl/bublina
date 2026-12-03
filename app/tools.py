@@ -1,6 +1,7 @@
 """Tools Claude can call: a calculator (with random numbers), the weather,
 an encyclopedia (Wikipedia), a drawing board for simple pictures, a piano
-for tunes (see music.py) and sound effects (see sounds.py).
+for tunes (see music.py), sound effects (see sounds.py) and a word game
+(see wordgame.py).
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -25,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import music, sounds
+from . import music, sounds, wordgame
 from .config import Settings
 from .safety import Blocklist
 
@@ -65,10 +66,11 @@ class ToolCall:
     picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
     music: dict | None = None    # play_music only: {title, tempo, notes} for the page's piano
     sound: dict | None = None    # play_sound only: {guess, sounds: [...]} for the page to play
+    game: dict | None = None     # word_game only: the board for the page (see wordgame.py)
 
     def as_dict(self) -> dict:
         data = asdict(self)
-        for key in ("picture", "music", "sound"):
+        for key in ("picture", "music", "sound", "game"):
             if data[key] is None:
                 del data[key]
         return data
@@ -804,7 +806,80 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["sounds"],
             },
         })
+    if settings.word_game_enabled:
+        tools.append({
+            "name": "word_game",
+            "description": (
+                "A word-guessing game like hangman, but with bubbles: the screen shows a blank "
+                "box for every letter of a secret word and a row of bubbles. The child guesses "
+                "letters; right ones appear in the boxes, every wrong guess pops a bubble, and "
+                f"after {wordgame.BUBBLES} wrong guesses the game is lost. Use it when the child "
+                "wants to play hangman (šibenice), guess a word, or a letter game. "
+                "action 'start': you choose the secret word, one ordinary word in the child's "
+                f"language that a child knows ({wordgame.MIN_LETTERS} to "
+                f"{wordgame.MAX_LETTERS} letters; 4 to 6 for small children), plus a hint (a "
+                "category like 'zvíře', 'jídlo', 'v kuchyni'). Pick a different word each game. "
+                "action 'guess': whenever the child says a letter ('letter') or tries the whole "
+                "word ('word'), pass it on exactly; the tool checks it and keeps the score, so "
+                "never decide yourself whether a letter is in the word. Accents don't matter: "
+                "C also uncovers Č. action 'give_up': the child wants to stop or know the word."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "guess", "give_up"]},
+                    "word": {"type": "string",
+                             "description": "start: the secret word. guess: the child's guess "
+                                            "of the whole word."},
+                    "hint": {"type": "string",
+                             "description": "start: a short category shown on the screen, in "
+                                            "the child's language."},
+                    "letter": {"type": "string", "description": "guess: one letter."},
+                },
+                "required": ["action"],
+            },
+        })
     return tools
+
+
+def word_game(tool_input: dict, slot: wordgame.Slot, settings: Settings
+              ) -> tuple[dict, dict, str]:
+    """(input for logs and cards, board for the page, result for Claude).
+
+    The secret word never goes into the first two, so the card can't give it away.
+    """
+    action = str(tool_input.get("action", ""))
+    try:
+        if action == "start":
+            game = wordgame.new_game(tool_input.get("word"), tool_input.get("hint"))
+            if _blocklist(settings.prompts_dir / "blocklist.txt").find(
+                    f"{game.word} {game.hint}"):
+                raise ToolError("pick a different word")
+            slot.game = game
+            shown = {"action": "start", "hint": game.hint, "letters": len(game.word)}
+            hint = f" Hint on the screen: {game.hint}." if game.hint else ""
+            result = (f"The game has started: {len(game.word)} empty boxes and "
+                      f"{wordgame.BUBBLES} bubbles are on the screen.{hint} Ask the child for "
+                      "a first letter.")
+        elif action in ("guess", "give_up"):
+            game = slot.game
+            if game is None or game.finished:
+                raise ToolError("no word game is going on; start one first")
+            if action == "give_up":
+                shown, result = {"action": "give_up"}, game.give_up()
+            elif str(tool_input.get("letter") or "").strip():
+                result = game.guess_letter(tool_input.get("letter"))
+                shown = {"action": "guess", "letter": game.last.get("letter")}
+            elif str(tool_input.get("word") or "").strip():
+                result = game.guess_word(tool_input.get("word"))
+                shown = {"action": "guess", "word": game.last.get("word")}
+            else:
+                raise ToolError("give a letter or a word to guess")
+        else:
+            raise ToolError("action must be start, guess or give_up")
+    except wordgame.GameError as exc:
+        raise ToolError(str(exc)) from None
+    return shown, game.for_page(), result
 
 
 def play_music(tool_input: dict) -> tuple[dict, dict, str]:
@@ -843,8 +918,12 @@ def play_sound(tool_input: dict) -> tuple[dict, dict, str]:
     return shown, page, f"Playing for the child after you speak: {names}."
 
 
-def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
-    """Run one tool. Never raises: failures come back with ``ok=False``."""
+def run(name: str, tool_input: dict, settings: Settings,
+        game: wordgame.Slot | None = None) -> ToolCall:
+    """Run one tool. Never raises: failures come back with ``ok=False``.
+
+    ``game`` holds the conversation's word game (a throwaway one if not given).
+    """
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     start = time.perf_counter()
     try:
@@ -870,6 +949,11 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
         elif name == "play_sound" and settings.sounds_enabled:
             shown, page, result = play_sound(tool_input)
             return ToolCall(name=name, input=shown, sound=page, result=result,
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif name == "word_game" and settings.word_game_enabled:
+            shown, board, result = word_game(tool_input, game if game is not None
+                                             else wordgame.Slot(), settings)
+            return ToolCall(name=name, input=shown, game=board, result=result,
                             ms=int((time.perf_counter() - start) * 1000))
         else:
             raise ToolError(f"unknown tool {name!r}")

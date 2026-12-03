@@ -466,3 +466,18 @@ def test_sounds_are_returned_and_logged(client, fake):
     assert r["tools"] == [{"name": "play_sound", "input": {"sounds": ["cow"]},
                            "result": "playing", "ok": True, "sound": sound}]
     assert _log_entries(client)[0]["tools"][0]["sound"] == sound
+
+
+def test_word_game_board_is_returned_and_the_game_belongs_to_the_session(client, fake):
+    from app.tools import ToolCall
+    board = {"hint": "zvíře", "board": [None, None, None], "bubbles": 8}
+    fake.reply = "[silly] Hádej!"
+    fake.tools = [ToolCall("word_game", {"action": "start", "letters": 3}, "started", True, 1,
+                           game=board)]
+    r = client.post("/api/chat", json={"text": "Šibenice"}).json()
+    assert r["tools"][0]["game"] == board
+    client.post("/api/chat", json={"text": "A"})
+    assert fake.games_seen[0] is fake.games_seen[1]
+    client.post("/api/reset")
+    client.post("/api/chat", json={"text": "B"})
+    assert fake.games_seen[2] is not fake.games_seen[0]

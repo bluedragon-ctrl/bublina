@@ -184,7 +184,8 @@ async function handleResponse(res, pendingBubble) {
   for (const c of calls) if (c.sound) prepareSounds(c.sound.sounds);
   const toPlay = [];  // tunes and sounds, played after the answer in order
   for (const call of calls) {
-    const play = addToolCard(call, t, assistantName(), { lang: data.language || t.lang, player: media });
+    const play = addToolCard(call, t, assistantName(),
+                             { lang: data.language || t.lang, player: media, onLetter: tapLetter });
     if (play) toPlay.push(play);
     await sleep(TOOL_PAUSE_MS);
   }
@@ -202,6 +203,12 @@ async function handleResponse(res, pendingBubble) {
     if (state !== "idle") break;  // the child started something else
     await play();
   }
+}
+
+// A letter tapped on the word game's keyboard is sent like a typed message.
+function tapLetter(letter) {
+  if (state === "thinking" || state === "listening") return;
+  sendText(t.game.letterMsg(letter));
 }
 
 function oops(pendingBubble) {

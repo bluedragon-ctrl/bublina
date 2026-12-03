@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds
+                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -75,6 +75,7 @@ Open <http://localhost:8000>.
 | `DRAWING` | `true` | Offer the drawing tool. Set `false` on a device without a screen. |
 | `MUSIC` | `true` | Offer the music tool (tunes on a piano in the browser). |
 | `SOUNDS` | `true` | Offer the sound tool (animal, weather and other sound effects in the browser). |
+| `WORD_GAME` | `true` | Offer the word game (like hangman, with bubbles). Set `false` on a device without a screen. |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -130,6 +131,11 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **How they sound:** every sound has a recipe in `static/js/sounds.js` that makes it in the browser from oscillators, filters and noise. Nothing is downloaded, but the animals sound cartoon-like. A recording in `static/sounds/<id>.mp3` (or `.ogg`, `.wav`) is played instead when it exists.
   - **Recordings:** `python scripts/make_sounds.py` makes the missing ones with ElevenLabs sound effects from each sound's description, using `ELEVENLABS_API_KEY` (it spends ElevenLabs credits; `--dry-run` lists what it would make; `python scripts/make_sounds.py cow` makes one again). Or add your own recordings (your own, CC0 or public domain) and note their source in `static/sounds/README.md`.
   - **Adding a sound:** add an entry to `app/sounds.json` and a recipe in `static/js/sounds.js`; a test checks that every sound has one.
+- **Word game** (`word_game`): a guess-the-word game like hangman (*šibenice*), but nobody hangs: a row of 8 bubbles floats over the board, and every wrong guess pops one. The child says a letter, or taps it on the keyboard under the board (a tap is sent as a message such as *Písmeno K*, so Bublina still answers it). They can also try the whole word or give up.
+  - **Who knows the word:** Claude picks the word (3–12 letters, one word) and a short hint such as *zvíře*, then passes every guess to the tool. `app/wordgame.py` keeps the word and checks each letter, so the board is always right and Claude can't miscount. Claude only sees the text of earlier turns, not its earlier tool calls, so while a game is going on one line at the end of the system prompt says how it stands (word, board, wrong guesses, bubbles left), after the cache marker.
+  - **Accents don't matter:** guessing *C* also uncovers *Č*, so the keyboard has just A–Z and speech-to-text doesn't need to hear accents.
+  - **The word stays secret:** it is never in the tool card, the card's call line or what the page receives until the game ends. Then the missing letters appear in orange. The word and the hint pass through the blocklist; an unsuitable word is refused and Claude picks another. *Under the hood* on the parent page does show it, in Claude's real request.
+  - The game belongs to the conversation: **↺ New conversation** ends it. Each guess is a short tool call, so it costs about as much as any turn.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
 
@@ -189,9 +195,10 @@ The tests fake every external API, so they run offline and cost nothing.
 
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
-app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds) and the date line
+app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds, word game) and the date line
 app/music.py      the music tool's note format and songbook (songs.json)
 app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
+app/wordgame.py   the word game: the secret word, the board and the bubbles
 app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter
