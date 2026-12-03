@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
 from .config import ROOT, Settings
 from .sky import sky_state
+from .under_the_hood import render as render_under_the_hood
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bublina")
@@ -218,6 +219,15 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             day, entries = tl.today(), tl.read(tl.today())
         return HTMLResponse(_log_page(day, entries, tl.days(), assistant, settings))
 
+    @app.get("/parent/api", response_class=HTMLResponse)
+    def parent_api(request: Request):
+        """Under the hood: the real API requests and responses of recent turns."""
+        if not parent_enabled() or not is_parent(request):
+            return RedirectResponse("/parent", status_code=303)
+        body = render_under_the_hood(assistant.traces.items(), settings,
+                                     assistant.traces.enabled)
+        return HTMLResponse(_page(f"{settings.assistant_name} – under the hood", body))
+
     @app.post("/parent/login")
     def parent_login(request: Request, pin: str = Form("")):
         if parent_enabled() and hmac.compare_digest(pin.encode(), settings.parent_pin.encode()):
@@ -301,6 +311,7 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
 <h1>{e(settings.assistant_name)} – conversation log</h1>
 <form method="get" action="/parent" style="display:inline">
  <select name="day" onchange="this.form.submit()">{options}</select></form>
+<a href="/parent/api" style="margin-left:1rem">Under the hood: see the real API calls →</a>
 <form method="post" action="/parent/logout" style="display:inline;float:right">
  <button>Log out</button></form>
 <p class="muted">Turns used today: {used} / {settings.max_turns_per_day or "∞"}.

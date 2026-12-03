@@ -75,6 +75,7 @@ Open <http://localhost:8000>.
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
+| `API_TRACE_TURNS` | `20` | How many recent turns keep their full API calls for *Under the hood* on the parent page (in memory only; `0` = off). |
 | `DEFAULT_INPUT` / `DEFAULT_REPLY` | `voice` / `spoken` | Starting mode. A browser remembers its own choice after that. |
 | `CLAUDE_PRICE_INPUT` / `CLAUDE_PRICE_OUTPUT` | `0.10` / `0.50` | US dollars per million tokens, for the cost estimate on `/parent` (Haiku 5.5 prices). |
 | `TTS_PRICE_PER_1K_CHARS` | – | US dollars per 1,000 characters of speech on your ElevenLabs plan. Empty = the parent page shows only the character count. |
@@ -87,6 +88,7 @@ Open <http://localhost:8000>.
 - **Gear icon ⚙︎** (top right): *Input* Voice/Text, *Reply* Spoken/Text only, and *Sky* Live/Always night. Every input and reply combination works and they all share the same history, safety checks, limit and log.
 - **↺ New conversation** clears what Bublina remembers, memory notes included.
 - **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took. A box on top sums up the day: turns, blocked questions, which tools were used, Claude tokens (and how much came from the prompt cache), characters of speech, and roughly what the day cost.
+- **Under the hood:** <http://localhost:8000/parent/api> (linked from the parent page) shows how a chatbot works, with real data, for explaining it to adults. For each recent turn it lists every request the server sent (to Claude and ElevenLabs) and the response that came back, as HTTP and JSON, exactly as sent: the instructions, the tool descriptions and the whole conversation that go with *every* Claude request (the model remembers nothing), Claude's `tool_use` request, the tool the server ran and the follow-up request with the `tool_result`, `stop_reason` and the token `usage`. Short notes in plain English explain each step; a question stopped by the word filter or audio from the cache shows that no call was made. API keys are replaced with dots and the audio itself is left out. Only the newest `API_TRACE_TURNS` turns are kept, in server memory, and they are gone after a restart.
 
 ## The sky
 
@@ -178,6 +180,8 @@ app/assistant.py  one turn: limit → safety → Claude → safety → speech, h
 app/safety.py     blocklist matching and the daily turn limiter
 app/turnlog.py    JSON-lines log files
 app/server.py     FastAPI routes, session cookie, /parent page
+app/apitrace.py   records each turn's API requests and responses (keys hidden)
+app/under_the_hood.py  the /parent/api page that shows them, with explanations
 app/config.py     settings from .env
 static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)

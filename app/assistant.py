@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import pipeline
+from . import apitrace, pipeline
 from .config import Settings, load_lines
 from .safety import Blocklist, TurnLimiter
 from .turnlog import TurnLog
@@ -166,6 +166,8 @@ class Assistant:
         )
         self.sessions = SessionStore(settings.max_history_turns,
                                      summarize=settings.summarize_history)
+        # The newest turns' API calls, for "Under the hood" on the parent page.
+        self.traces = apitrace.TraceStore(settings.api_trace_turns)
         # How background work (memory notes) is started; tests run it inline.
         self.run_in_background = lambda fn, *args: threading.Thread(
             target=fn, args=args, daemon=True).start()
@@ -189,6 +191,7 @@ class Assistant:
         ).hexdigest()[:16]
         path = self.settings.cache_dir / f"line-{key}-{digest}.mp3"
         if path.exists():
+            apitrace.note("cached_line", text=text)
             return path.read_bytes()
         if not self.settings.tts_available:
             return None
@@ -219,6 +222,7 @@ class Assistant:
         try:
             audio = path.read_bytes()
             path.touch()  # recently used: keep it longer
+            apitrace.note("cached_speech", text=text)
             return audio, True
         except OSError:
             pass
@@ -240,10 +244,14 @@ class Assistant:
             return None
         text, lang = found
         t0 = time.perf_counter()
-        try:
-            audio, cached = self.speak_cached(text, lang)
-        except pipeline.PipelineError as exc:
-            log.error("read-aloud failed: %s", exc)
+        with apitrace.capture() as calls:
+            try:
+                audio, cached = self.speak_cached(text, lang)
+            except pipeline.PipelineError as exc:
+                log.error("read-aloud failed: %s", exc)
+                audio = None
+        self._keep_trace(sid, "read_aloud", None, text, "error" if audio is None else None, calls)
+        if audio is None:
             return None
         entry = {"session": sid[:8], "input_mode": "read_aloud", "reply_mode": "spoken",
                  "reply": text, "language": lang,
@@ -258,10 +266,14 @@ class Assistant:
     def _summarize(self, sid: str, notes: str, folded: list[dict]) -> None:
         """Fold old turns into the memory notes (runs after the reply was sent)."""
         t0 = time.perf_counter()
-        try:
-            new_notes, usage = pipeline.summarize(notes, folded, settings=self.settings)
-        except pipeline.PipelineError as exc:
-            log.error("summary failed, older turns forgotten: %s", exc)
+        with apitrace.capture() as calls:
+            try:
+                new_notes, usage = pipeline.summarize(notes, folded, settings=self.settings)
+            except pipeline.PipelineError as exc:
+                new_notes, usage = None, {}
+                log.error("summary failed, older turns forgotten: %s", exc)
+        self._keep_trace(sid, "memory", None, new_notes, None if new_notes else "error", calls)
+        if new_notes is None:
             self.sessions.finish_summary(sid, folded, None)
             return
         self.sessions.finish_summary(sid, folded, new_notes)
@@ -322,8 +334,34 @@ class Assistant:
     def limit_reached(self) -> bool:
         return self.limiter.reached(self.turn_log.today())
 
+    def _keep_trace(self, sid: str, mode: str, child: str | None, reply: str | None,
+                    filtered: str | None, calls: list[dict]) -> None:
+        try:
+            self.traces.add(when=self.turn_log.now(), session=sid, mode=mode, child=child,
+                            reply=reply, filtered=filtered, calls=calls)
+        except Exception:  # showing the calls must never break a turn
+            log.exception("could not keep the API trace")
+
     def handle_voice(self, sid: str, audio: bytes, *, filename: str, content_type: str,
                      speak: bool) -> TurnResult:
+        with apitrace.capture() as calls:
+            result = self._handle_voice(sid, audio, filename=filename,
+                                        content_type=content_type, speak=speak)
+        self._keep_trace(sid, "voice", result.transcript, result.reply, result.filtered, calls)
+        return result
+
+    def handle_text(self, sid: str, text: str, *, speak: bool, input_mode: str = "text",
+                    detected_language: str | None = None,
+                    timings: dict[str, int] | None = None) -> TurnResult:
+        with apitrace.capture() as calls:
+            result = self._handle_text(sid, text, speak=speak, input_mode=input_mode,
+                                       detected_language=detected_language, timings=timings)
+        self._keep_trace(sid, input_mode, result.transcript, result.reply, result.filtered,
+                         calls)
+        return result
+
+    def _handle_voice(self, sid: str, audio: bytes, *, filename: str, content_type: str,
+                      speak: bool) -> TurnResult:
         timings: dict[str, int] = {}
         lang = self.settings.language
 
@@ -352,12 +390,12 @@ class Assistant:
                 result.audio = self.line_audio("not_heard", lang)
             return result  # nothing said: not logged, not counted
 
-        return self.handle_text(sid, heard.text, speak=speak, input_mode="voice",
+        return self._handle_text(sid, heard.text, speak=speak, input_mode="voice",
                                 detected_language=heard.language, timings=timings)
 
-    def handle_text(self, sid: str, text: str, *, speak: bool, input_mode: str = "text",
-                    detected_language: str | None = None,
-                    timings: dict[str, int] | None = None) -> TurnResult:
+    def _handle_text(self, sid: str, text: str, *, speak: bool, input_mode: str = "text",
+                     detected_language: str | None = None,
+                     timings: dict[str, int] | None = None) -> TurnResult:
         timings = timings if timings is not None else {}
         text = (text or "").strip()[:MAX_TEXT_CHARS]
         lang = self._language_of(text, detected_language)
