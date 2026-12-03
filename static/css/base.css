@@ -40,8 +40,8 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
              align-items: center; gap: .45rem; box-shadow: var(--shadow); cursor: pointer; transition: transform .1s; }
 .round-btn:active { transform: translateY(2px); }
 .round-btn svg { width: 22px; height: 22px; flex: none; }
-#gear { padding: 0; width: 44px; min-width: 44px; height: 44px; background: rgba(255,255,255,.8); color: #5a5480; }
-#gear:hover, #gear:focus-visible { background: #fff; }
+#gear, #parent-link { padding: 0; justify-content: center; text-decoration: none; width: 44px; min-width: 44px; height: 44px; background: rgba(255,255,255,.8); color: #5a5480; }
+#gear:hover, #gear:focus-visible, #parent-link:hover, #parent-link:focus-visible { background: #fff; }
 
 /* ---------- layout: phone = one column, wider = face left, chat right ---------- */
 .app { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1180px;
