@@ -1,0 +1,98 @@
+/* Bublina's face: size, emotions, blinking, lip sync. */
+/* ---------- face ---------- */
+#face { width: min(46vw, 230px); height: min(46vw, 230px); flex: none; }
+@media (min-width: 600px) {
+  #face { width: min(38vw, 55vh, 360px); height: min(38vw, 55vh, 360px); }
+  body.text-input #face { width: min(30vw, 42vh, 280px); height: min(30vw, 42vh, 280px); }
+}
+#face .gloss { fill: #fff; opacity: .35; }
+/* Two layers: body[data-state] (idle/listening/thinking/speaking) drives motion,
+   body[data-emotion] (from Claude's tag) drives eyes, brows, cheeks and head tilt.
+   #face[data-mouth] picks which mouth shape is visible (set from JS). */
+#face { overflow: visible; }
+#face * { transform-box: fill-box; transform-origin: center; }
+#face #head { transform-box: view-box; transform-origin: 100px 110px; transition: transform .45s cubic-bezier(.3,1.6,.5,1); }
+#face .blob { fill: var(--state); stroke: var(--ink); stroke-width: 4; transition: fill .3s; transform-box: view-box; transform-origin: 100px 100px;
+              animation: wobble 6s ease-in-out infinite; }
+body[data-state="speaking"] #face .blob { animation: wobble 1.2s ease-in-out infinite; }
+body[data-state="thinking"] #face .blob { animation: wobble 2.5s ease-in-out infinite; }
+
+#face .white { fill: #fff; } #face .pupil { fill: var(--ink); } #face .shine { fill: #fff; }
+#face .eye, #face .pupils, #face .brow { transition: transform .3s ease; }
+#face .lid { transition: transform .07s; }
+#face.blink .lid { transform: scaleY(.1); }
+#face .eye-open, #face .eye-arc, #face .cheek, #face .mouth > *, #face .dots { transition: opacity .2s; }
+#face .eye-arc { opacity: 0; }
+#face .stroke { fill: none; stroke: var(--ink); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
+#face .cheek { fill: #ff7aa8; opacity: 0; }
+#face .tongue { fill: #ff6b8b; }
+#face .m-open, #face .m-grin { fill: var(--ink); }
+
+/* mouths */
+#face .mouth > * { opacity: 0; }
+#face[data-mouth="open"] .m-open, #face[data-mouth="soft"] .m-soft, #face[data-mouth="smile"] .m-smile,
+#face[data-mouth="grin"] .m-grin, #face[data-mouth="o"] .m-o, #face[data-mouth="flat"] .m-flat,
+#face[data-mouth="silly"] .m-silly { opacity: 1; }
+#face .m-open { transform-box: view-box; transform-origin: 100px 128px; }
+#face[data-mouth="open"] .m-open { animation: talk .22s ease-in-out infinite alternate; }
+#face.lipsync[data-mouth="open"] .m-open { animation: none;
+  transform: scale(calc(.85 + var(--open, 0) * .3), calc(.15 + var(--open, 0) * 1.05)); }
+
+/* thinking: look around + thought dots */
+#face .dots circle { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+#face .dots { opacity: 0; }
+body[data-state="thinking"] #face .dots { opacity: 1; }
+body[data-state="thinking"] #face .dots circle { animation: dot 1.2s ease-in-out infinite; }
+#face .dots circle:nth-child(2) { animation-delay: .2s !important; }
+#face .dots circle:nth-child(3) { animation-delay: .4s !important; }
+body[data-state="thinking"] #face .pupils { animation: look 1.5s ease-in-out infinite alternate; }
+body[data-state="listening"] #face .brow { transform: translateY(-6px); }
+body[data-state="listening"] #face .eye { transform: scale(1.06); }
+
+/* emotions */
+body[data-emotion="happy"] #face .eye-open { opacity: 0; }
+body[data-emotion="happy"] #face .eye-arc { opacity: 1; }
+body[data-emotion="happy"] #face .brow { transform: translateY(-4px); }
+body[data-emotion="happy"] #face .cheek { opacity: .55; }
+
+body[data-emotion="excited"] #face .eye { transform: scale(1.14); }
+body[data-emotion="excited"] #face .brow { transform: translateY(-9px); }
+body[data-emotion="excited"] #face .cheek { opacity: .6; }
+body[data-emotion="excited"] #face #head { animation: bounce .5s ease-in-out 3; }
+
+body[data-emotion="curious"] #face #head { transform: rotate(-7deg); }
+body[data-emotion="curious"] #face .brow.R { transform: translateY(-10px) rotate(10deg); }
+body[data-emotion="curious"] #face .pupils { transform: translate(4px, -4px); }
+
+body[data-emotion="surprised"] #face .eye { transform: scale(1.2); }
+body[data-emotion="surprised"] #face .pupil { transform: scale(.7); }
+body[data-emotion="surprised"] #face .brow { transform: translateY(-13px); }
+
+body[data-emotion="silly"] #face #head { animation: wiggle .7s ease-in-out 2; transform: rotate(5deg); }
+body[data-emotion="silly"] #face .L .eye-open { opacity: 0; }
+body[data-emotion="silly"] #face .L .eye-arc { opacity: 1; }
+body[data-emotion="silly"] #face .brow.L { transform: translateY(-3px) rotate(-8deg); }
+body[data-emotion="silly"] #face .brow.R { transform: translateY(-9px) rotate(8deg); }
+body[data-emotion="silly"] #face .cheek { opacity: .5; }
+
+body[data-emotion="caring"] #face #head { transform: rotate(5deg); }
+body[data-emotion="caring"] #face .eye { transform: scaleY(.86); }
+body[data-emotion="caring"] #face .brow.L { transform: translate(2px, -4px) rotate(-22deg); }
+body[data-emotion="caring"] #face .brow.R { transform: translate(-2px, -4px) rotate(22deg); }
+body[data-emotion="caring"] #face .cheek { opacity: .35; }
+
+body[data-emotion="thinking"] #face .pupils { transform: translate(-5px, -6px); }
+body[data-emotion="thinking"] #face .brow.L { transform: translateY(-8px) rotate(-6deg); }
+body[data-emotion="thinking"] #face .brow.R { transform: translateY(2px); }
+body[data-emotion="thinking"] #face .m-flat { transform: translateX(6px) rotate(-6deg); }
+
+@keyframes wobble { 0%,100% { transform: scale(1) rotate(0deg); } 33% { transform: scale(1.04,.97) rotate(2deg); }
+                    66% { transform: scale(.97,1.03) rotate(-2deg); } }
+@keyframes look { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
+@keyframes talk { from { transform: scale(1, .25); } to { transform: scale(1.1, 1.15); } }
+@keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px) scale(1.03); } }
+@keyframes wiggle { 0%,100% { transform: rotate(5deg); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(9deg); } }
+@keyframes dot { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) {
+  #face #head, #face .blob, #face .dots circle { animation: none !important; }
+}

@@ -1,0 +1,299 @@
+// Start-up, talk state, settings, audio, recording and sending questions.
+import { UI } from "./i18n.js";
+import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
+import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
+
+const $ = (id) => document.getElementById(id);
+const body = document.body, talk = $("talk"), player = $("player");
+const textInput = $("text");
+const MIN_RECORD_MS = 300, MAX_RECORD_MS = 30000;
+const TOOL_PAUSE_MS = 600;  // time to notice each tool card before the answer appears
+let t = UI.cs;
+let config = { default_input: "voice", default_reply: "spoken", voice_available: true, speech_available: true };
+let mode = { input: "voice", reply: "spoken" };
+let state = "idle";
+
+// ---------------------------------------------------------------- storage
+const store = {
+  get(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { try { window.localStorage.setItem(key, value); } catch (e) { /* private mode */ } },
+};
+
+// ---------------------------------------------------------------- state
+function setState(next) {
+  state = next;
+  body.dataset.state = next;
+  $("talk-label").textContent = next === "idle" ? t.talk : t[next];
+  $("status").textContent = t.status[next] || "";
+  talk.disabled = next === "thinking";
+  $("send").disabled = next === "thinking" || next === "listening";
+  setTalkState(next);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const assistantName = () => config.assistant_name || "Bublina";
+
+// ---------------------------------------------------------------- settings
+function effectiveMode() {
+  return {
+    input: mode.input === "voice" && !config.voice_available ? "text" : mode.input,
+    reply: mode.reply === "spoken" && !config.speech_available ? "text" : mode.reply,
+  };
+}
+function applyMode() {
+  const m = effectiveMode();
+  body.classList.toggle("text-input", m.input === "text");
+  document.querySelectorAll('#settings input').forEach((el) => {
+    el.checked = m[el.name] === el.value;
+    el.disabled = (el.value === "voice" && !config.voice_available) ||
+                  (el.value === "spoken" && !config.speech_available);
+  });
+  $("settings-note").textContent = (!config.voice_available || !config.speech_available)
+    ? "Voice needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env." : "";
+}
+document.querySelectorAll('#settings input').forEach((el) => el.addEventListener("change", () => {
+  mode[el.name] = el.value;
+  store.set("bublina." + el.name, el.value);
+  applyMode();
+}));
+$("gear").addEventListener("click", (e) => { e.stopPropagation(); $("settings").classList.toggle("open"); });
+document.addEventListener("click", (e) => {
+  if (!$("settings").contains(e.target)) $("settings").classList.remove("open");
+});
+
+// ---------------------------------------------------------------- audio out
+// iOS/Safari only allow playback started from a user gesture: we "unlock" the
+// single <audio> element on the first press and then reuse it.
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+let unlocked = false;
+function unlockAudio() {
+  setupLipSync(player);
+  resumeLipSync();
+  if (unlocked) return;
+  unlocked = true;
+  player.src = SILENCE;
+  player.play().catch(() => { unlocked = false; });
+}
+function stopSpeaking() {
+  player.pause();
+  player.removeAttribute("src");
+  if (state === "speaking") setState("idle");
+}
+// Every answer's audio is kept as a blob: URL so its replay button works;
+// they are released on "new conversation".
+let audioUrls = [];
+function audioUrl(b64) {
+  // A blob: URL (not data:) keeps the audio same-origin, so the analyser can read it.
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+  audioUrls.push(url);
+  return url;
+}
+function releaseAudio() {
+  audioUrls.forEach((u) => URL.revokeObjectURL(u));
+  audioUrls = [];
+}
+function playUrl(url) {
+  return new Promise((resolve) => {
+    player.onended = player.onerror = () => resolve();
+    player.src = url;
+    setState("speaking");
+    resumeLipSync();
+    player.play().then(startLipSync).catch(() => resolve());
+  }).then(() => { if (state === "speaking") setState("idle"); });
+}
+function replayButton(bubble, url) {
+  addReplay(bubble, t.replay, () => {
+    if (state === "thinking" || state === "listening") return;
+    stopSpeaking();
+    unlockAudio();
+    playUrl(url);
+  });
+}
+
+// ---------------------------------------------------------------- turns
+async function handleResponse(res, pendingBubble) {
+  let data;
+  try { data = await res.json(); } catch (e) { data = { reply: t.oops, filtered: "error" }; }
+  if (pendingBubble) {
+    if (data.transcript) { pendingBubble.textContent = data.transcript; pendingBubble.classList.remove("pending"); }
+    else removeBubble(pendingBubble);
+  }
+  for (const call of Array.isArray(data.tools) ? data.tools : []) {
+    addToolCard(call, t, assistantName());
+    await sleep(TOOL_PAUSE_MS);
+  }
+  const botBubble = addBubble("bot", data.reply || t.oops, data.filtered === "error" ? "oops" : "");
+  setEmotion(data.emotion || "neutral");
+  if (data.audio_base64) {
+    const url = audioUrl(data.audio_base64);
+    replayButton(botBubble, url);
+    await playUrl(url);
+  } else setState("idle");
+}
+
+function oops(pendingBubble) {
+  if (pendingBubble) removeBubble(pendingBubble);
+  addBubble("bot", t.oops, "oops");
+  setEmotion("surprised");
+  setState("idle");
+}
+
+async function sendText(text) {
+  text = text.trim();
+  if (!text || state === "thinking") return;
+  stopSpeaking();
+  unlockAudio();
+  setEmotion("neutral");
+  addBubble("child", text);
+  setState("thinking");
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, speak: effectiveMode().reply === "spoken" }),
+    });
+    await handleResponse(res, null);
+  } catch (e) { console.error(e); oops(null); }
+}
+
+async function sendAudio(blob, ext) {
+  const pending = addBubble("child", "…", "pending");
+  setState("thinking");
+  const form = new FormData();
+  form.append("audio", blob, "speech." + ext);
+  form.append("speak", effectiveMode().reply === "spoken" ? "true" : "false");
+  try {
+    const res = await fetch("/api/voice", { method: "POST", body: form });
+    await handleResponse(res, pending);
+  } catch (e) { console.error(e); oops(pending); }
+}
+
+$("textbox").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = textInput.value;
+  textInput.value = "";
+  sendText(text);
+});
+
+// ---------------------------------------------------------------- recording
+let recorder = null, stream = null, chunks = [], startedAt = 0, holding = false, maxTimer = null;
+
+function pickMime() {
+  if (!window.MediaRecorder) return null;
+  const options = [["audio/webm;codecs=opus", "webm"], ["audio/webm", "webm"],
+                   ["audio/mp4", "mp4"], ["audio/ogg;codecs=opus", "ogg"]];
+  for (const [type, ext] of options) {
+    if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type)) return { type, ext };
+  }
+  return { type: "", ext: "webm" };
+}
+
+async function startRecording() {
+  if (holding || state === "thinking") return;
+  holding = true;
+  stopSpeaking();
+  unlockAudio();
+  setEmotion("neutral");
+  const mime = pickMime();
+  if (!mime || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    holding = false; addBubble("bot", t.mic, "oops"); return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    console.error(e); holding = false; addBubble("bot", t.mic, "oops"); return;
+  }
+  if (!holding) { releaseMic(); return; } // let go before the mic was ready
+  chunks = [];
+  recorder = new MediaRecorder(stream, mime.type ? { mimeType: mime.type } : undefined);
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.onstop = () => {
+    const duration = Date.now() - startedAt;
+    const type = recorder.mimeType || mime.type || "audio/webm";
+    releaseMic();
+    if (duration < MIN_RECORD_MS || !chunks.length) { setState("idle"); return; }
+    sendAudio(new Blob(chunks, { type }), type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm");
+  };
+  startedAt = Date.now();
+  recorder.start();
+  setState("listening");
+  maxTimer = setTimeout(stopRecording, MAX_RECORD_MS);
+}
+
+function stopRecording() {
+  holding = false;
+  clearTimeout(maxTimer);
+  if (recorder && recorder.state === "recording") recorder.stop();
+}
+
+function releaseMic() {
+  if (stream) stream.getTracks().forEach((tr) => tr.stop());
+  stream = null;
+}
+
+talk.addEventListener("pointerdown", (e) => { e.preventDefault(); talk.setPointerCapture?.(e.pointerId); startRecording(); });
+talk.addEventListener("pointerup", stopRecording);
+talk.addEventListener("pointercancel", stopRecording);
+talk.addEventListener("contextmenu", (e) => e.preventDefault());
+
+// Space bar = push-to-talk, except while typing in a text field.
+const typing = () => ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) &&
+                     document.activeElement.type !== "radio";
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || typing() || effectiveMode().input !== "voice") return;
+  e.preventDefault();
+  if (!e.repeat) startRecording();
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code !== "Space" || typing() || effectiveMode().input !== "voice") return;
+  e.preventDefault();
+  stopRecording();
+});
+window.addEventListener("blur", stopRecording);
+
+// ---------------------------------------------------------------- new conversation
+$("new").addEventListener("click", async () => {
+  stopSpeaking();
+  setEmotion("neutral");
+  clearChat();
+  releaseAudio();
+  try { await fetch("/api/reset", { method: "POST" }); } catch (e) { console.error(e); }
+});
+
+// ---------------------------------------------------------------- init
+// The name becomes one coloured "sticker" letter per span.
+function setTitle(name) {
+  const h1 = $("title");
+  h1.setAttribute("aria-label", name);
+  h1.replaceChildren(...Array.from(name).map((ch) => {
+    const s = document.createElement("span");
+    s.setAttribute("aria-hidden", "true");
+    s.textContent = ch === " " ? "\u00a0" : ch;  // keep spaces visible
+    return s;
+  }));
+}
+setTitle("Bublina");
+
+function applyLanguage(lang) {
+  t = UI[lang] || UI.cs;
+  document.documentElement.lang = lang;
+  $("new-label").textContent = t.newConv;
+  $("new").title = t.newConvTitle;
+  $("hint").innerHTML = t.hint;
+  textInput.placeholder = t.placeholder;
+  $("send").textContent = t.send;
+  setState("idle");
+}
+
+(async () => {
+  try {
+    const res = await fetch("/api/config");
+    config = await res.json();
+  } catch (e) { console.error(e); }
+  document.title = config.assistant_name || "Bublina";
+  setTitle(config.assistant_name || "Bublina");
+  applyLanguage(config.language === "en" ? "en" : "cs");
+  mode.input = store.get("bublina.input") || config.default_input || "voice";
+  mode.reply = store.get("bublina.reply") || config.default_reply || "spoken";
+  applyMode();
+})();

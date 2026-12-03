@@ -151,7 +151,9 @@ app/safety.py     blocklist matching and the daily turn limiter
 app/turnlog.py    JSON-lines log files
 app/server.py     FastAPI routes, session cookie, /parent page
 app/config.py     settings from .env
-static/index.html the page
+static/index.html the page's markup, including the face
+static/css/       base.css (layout, chat, controls), face.css (the face and its emotions)
+static/js/        main.js (talk, audio, recording), chat.js, face.js, i18n.js (texts): plain ES modules, no build step
 prompts/          system prompt, blocklist, fixed lines
 ```
 

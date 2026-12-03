@@ -22,6 +22,26 @@ def test_index_and_config(client):
     assert not any("key" in k.lower() for k in cfg)  # never leak keys
 
 
+def test_page_assets_are_served_fresh(client):
+    page = client.get("/").text
+    for path in ("/static/css/base.css", "/static/css/face.css", "/static/js/main.js",
+                 "/static/js/face.js", "/static/js/chat.js", "/static/js/i18n.js"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["cache-control"] == "no-cache"
+        if path.endswith((".css", "main.js")):
+            assert path in page  # the page links it
+    assert "javascript" in client.get("/static/js/main.js").headers["content-type"]
+
+
+@pytest.mark.parametrize("path", ["/static/../app/config.py", "/static/%2e%2e/app/config.py",
+                                  "/static/..%2f.env.example", "/static/nope.js"])
+def test_static_never_serves_outside_its_folder(client, path):
+    r = client.get(path)
+    assert r.status_code == 404
+    assert "ANTHROPIC" not in r.text and "Settings" not in r.text
+
+
 def test_config_reports_voice_off_without_elevenlabs(make_client):
     cfg = make_client(elevenlabs_api_key="", elevenlabs_voice_id="").get("/api/config").json()
     assert cfg["voice_available"] is False and cfg["speech_available"] is False

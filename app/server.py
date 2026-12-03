@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
@@ -26,7 +27,18 @@ log = logging.getLogger("bublina")
 SESSION_COOKIE = "bublina_sid"
 PARENT_COOKIE = "bublina_parent"
 MAX_AUDIO_BYTES = 2 * 1024 * 1024  # ~30 s of compressed speech is far below this
-INDEX_HTML = ROOT / "static" / "index.html"
+STATIC_DIR = ROOT / "static"
+INDEX_HTML = STATIC_DIR / "index.html"
+
+
+class NoCacheStaticFiles(StaticFiles):
+    """The page's CSS and JS. "no-cache" makes the browser check for a newer
+    copy every time, so a tablet never keeps running old code after an update."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 class ChatRequest(BaseModel):
@@ -105,6 +117,8 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(INDEX_HTML, headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/api/config")
     def api_config():
