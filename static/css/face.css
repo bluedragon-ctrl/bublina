@@ -5,17 +5,23 @@
   #face { width: min(38vw, 55vh, 360px); height: min(38vw, 55vh, 360px); }
   body.text-input #face { width: min(30vw, 42vh, 280px); height: min(30vw, 42vh, 280px); }
 }
-#face .gloss { fill: #fff; opacity: .35; }
 /* Two layers: body[data-state] (idle/listening/thinking/speaking) drives motion,
    body[data-emotion] (from Claude's tag) drives eyes, brows, cheeks and head tilt.
    #face[data-mouth] picks which mouth shape is visible (set from JS). */
 #face { overflow: visible; }
 #face * { transform-box: fill-box; transform-origin: center; }
 #face #head { transform-box: view-box; transform-origin: 100px 110px; transition: transform .45s cubic-bezier(.3,1.6,.5,1); }
-#face .blob { fill: var(--state); stroke: var(--ink); stroke-width: 4; transition: fill .3s; transform-box: view-box; transform-origin: 100px 100px;
-              animation: wobble 6s ease-in-out infinite; }
-body[data-state="speaking"] #face .blob { animation: wobble 1.2s ease-in-out infinite; }
-body[data-state="thinking"] #face .blob { animation: wobble 2.5s ease-in-out infinite; }
+/* The bubble: solid pink (so the sky never shows through and changes her colour),
+   a white soap-bubble rim and highlights that keep her apart from any sky. */
+#face { filter: drop-shadow(0 12px 22px rgba(20, 27, 61, .32)); }
+#face .bubble-body { transform-box: view-box; transform-origin: 100px 102px; animation: wobble 6s ease-in-out infinite; }
+body[data-state="speaking"] #face .bubble-body { animation: wobble 1.2s ease-in-out infinite; }
+body[data-state="thinking"] #face .bubble-body { animation: wobble 2.5s ease-in-out infinite; }
+#face .blob { fill: var(--pink); }
+#face .rim { fill: none; stroke: #fff; stroke-width: 5; opacity: .9; }
+#face .rim-inner { fill: none; stroke: var(--pink-deep); stroke-width: 2; opacity: .45; }
+#face .sheen { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; opacity: .55; }
+#face .gloss { fill: #fff; opacity: .85; }
 
 #face .white { fill: #fff; } #face .pupil { fill: var(--ink); } #face .shine { fill: #fff; }
 #face .eye, #face .pupils, #face .brow { transition: transform .3s ease; }
@@ -24,7 +30,7 @@ body[data-state="thinking"] #face .blob { animation: wobble 2.5s ease-in-out inf
 #face .eye-open, #face .eye-arc, #face .cheek, #face .mouth > *, #face .dots { transition: opacity .2s; }
 #face .eye-arc { opacity: 0; }
 #face .stroke { fill: none; stroke: var(--ink); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
-#face .cheek { fill: #ff7aa8; opacity: 0; }
+#face .cheek { fill: #ff4f8e; opacity: 0; }
 #face .tongue { fill: #ff6b8b; }
 #face .m-open, #face .m-grin { fill: var(--ink); }
 
@@ -39,7 +45,7 @@ body[data-state="thinking"] #face .blob { animation: wobble 2.5s ease-in-out inf
   transform: scale(calc(.85 + var(--open, 0) * .3), calc(.15 + var(--open, 0) * 1.05)); }
 
 /* thinking: look around + thought dots */
-#face .dots circle { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+#face .dots circle { fill: #fff; stroke: var(--pink-deep); stroke-width: 2; }
 #face .dots { opacity: 0; }
 body[data-state="thinking"] #face .dots { opacity: 1; }
 body[data-state="thinking"] #face .dots circle { animation: dot 1.2s ease-in-out infinite; }
@@ -94,5 +100,5 @@ body[data-emotion="thinking"] #face .m-flat { transform: translateX(6px) rotate(
 @keyframes wiggle { 0%,100% { transform: rotate(5deg); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(9deg); } }
 @keyframes dot { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
 @media (prefers-reduced-motion: reduce) {
-  #face #head, #face .blob, #face .dots circle { animation: none !important; }
+  #face #head, #face .bubble-body, #face .dots circle { animation: none !important; }
 }

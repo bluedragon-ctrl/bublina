@@ -24,7 +24,6 @@ function setState(next) {
   state = next;
   body.dataset.state = next;
   $("talk-label").textContent = next === "idle" ? t.talk : t[next];
-  $("status").textContent = t.status[next] || "";
   talk.disabled = next === "thinking";
   $("send").disabled = next === "thinking" || next === "listening";
   setTalkState(next);
@@ -251,28 +250,28 @@ document.addEventListener("keyup", (e) => {
 });
 window.addEventListener("blur", stopRecording);
 
+// ---------------------------------------------------------------- greeting
+// Bublina's first line in the chat. It only lives in the page: it is not sent
+// to Claude and does not count as a turn.
+function timeOfDay() {
+  const h = new Date().getHours();
+  return h >= 5 && h < 9 ? "dawn" : h >= 9 && h < 18 ? "day" : h >= 18 && h < 21 ? "dusk" : "night";
+}
+function greet() {
+  addBubble("bot", t.greeting[timeOfDay()] || t.greeting.day, "greeting");
+}
+
 // ---------------------------------------------------------------- new conversation
 $("new").addEventListener("click", async () => {
   stopSpeaking();
   setEmotion("neutral");
   clearChat();
   releaseAudio();
+  greet();
   try { await fetch("/api/reset", { method: "POST" }); } catch (e) { console.error(e); }
 });
 
 // ---------------------------------------------------------------- init
-// The name becomes one coloured "sticker" letter per span.
-function setTitle(name) {
-  const h1 = $("title");
-  h1.setAttribute("aria-label", name);
-  h1.replaceChildren(...Array.from(name).map((ch) => {
-    const s = document.createElement("span");
-    s.setAttribute("aria-hidden", "true");
-    s.textContent = ch === " " ? "\u00a0" : ch;  // keep spaces visible
-    return s;
-  }));
-}
-setTitle("Bublina");
 
 function applyLanguage(lang) {
   t = UI[lang] || UI.cs;
@@ -291,9 +290,10 @@ function applyLanguage(lang) {
     config = await res.json();
   } catch (e) { console.error(e); }
   document.title = config.assistant_name || "Bublina";
-  setTitle(config.assistant_name || "Bublina");
+  $("title").textContent = config.assistant_name || "Bublina";
   applyLanguage(config.language === "en" ? "en" : "cs");
   mode.input = store.get("bublina.input") || config.default_input || "voice";
   mode.reply = store.get("bublina.reply") || config.default_reply || "spoken";
   applyMode();
+  greet();
 })();
