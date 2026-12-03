@@ -76,10 +76,19 @@ Open <http://localhost:8000>.
 
 ## Using it
 
-- **Talk:** hold the big button or the space bar, speak, then let go. The colours mean: purple = ready, pink = listening, yellow = thinking, green = speaking. Pressing again while it speaks stops the speech.
-- **Gear icon ⚙︎** (top right): *Input* Voice/Text and *Reply* Spoken/Text only. Every combination works and they all share the same history, safety checks, limit and log.
+- **Talk:** hold the big button or the space bar, speak, then let go. The button's label and Bublina's face show what is happening: listening (ripples, raised brows), thinking (thought dots) and speaking (moving mouth). Pressing again while it speaks stops the speech.
+- **Greeting:** Bublina's first chat line says hello for the time of day. It only lives in the page: it isn't sent to Claude and doesn't count as a turn.
+- **Gear icon ⚙︎** (top right): *Input* Voice/Text, *Reply* Spoken/Text only, and *Sky* Live/Always night. Every input and reply combination works and they all share the same history, safety checks, limit and log.
 - **↺ New conversation** clears what Bublina remembers.
 - **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took.
+
+## The sky
+
+The background shows the time of day (dawn, day, dusk, night) and the weather (clear, clouds, fog, rain, snow, storm) at home. There is no AI call: the server works it out from today's real sunrise and sunset and the current weather, taken from the same Open-Meteo forecast and cache as the weather tool (`GET /api/sky`, code in `app/sky.py`). The page asks again every 10 minutes and crossfades slowly. Without weather settings, or when Open-Meteo can't be reached, the clock decides the time of day and the sky stays clear.
+
+Bublina, the buttons and the chat keep the same colours on every sky; only the background changes. Rain, snow, clouds and fog move slowly and stop when the device is set to reduce motion. There is no lightning. To keep the night sky all the time, choose *Sky: Always night* under the gear icon.
+
+To preview a sky, add `?sky=phase-weather` to the address, for example <http://localhost:8000/?sky=dusk-rain> or `?sky=night-snow`.
 
 ## Tools
 
@@ -146,14 +155,15 @@ The tests fake every external API, so they run offline and cost nothing.
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
 app/tools.py      the calculator, the weather and the date line for the prompt
+app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, logging
 app/safety.py     blocklist matching and the daily turn limiter
 app/turnlog.py    JSON-lines log files
 app/server.py     FastAPI routes, session cookie, /parent page
 app/config.py     settings from .env
 static/index.html the page's markup, including the face
-static/css/       base.css (layout, chat, controls), face.css (the face and its emotions)
-static/js/        main.js (talk, audio, recording), chat.js, face.js, i18n.js (texts): plain ES modules, no build step
+static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
+static/js/        main.js (talk, audio, recording), chat.js, face.js, sky.js, i18n.js (texts): plain ES modules, no build step
 prompts/          system prompt, blocklist, fixed lines
 ```
 

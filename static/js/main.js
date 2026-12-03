@@ -2,6 +2,7 @@
 import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
 import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
+import { startSky, setSkyMode, timeOfDay } from "./sky.js";
 
 const $ = (id) => document.getElementById(id);
 const body = document.body, talk = $("talk"), player = $("player");
@@ -10,7 +11,7 @@ const MIN_RECORD_MS = 300, MAX_RECORD_MS = 30000;
 const TOOL_PAUSE_MS = 600;  // time to notice each tool card before the answer appears
 let t = UI.cs;
 let config = { default_input: "voice", default_reply: "spoken", voice_available: true, speech_available: true };
-let mode = { input: "voice", reply: "spoken" };
+let mode = { input: "voice", reply: "spoken", sky: "live" };
 let state = "idle";
 
 // ---------------------------------------------------------------- storage
@@ -37,6 +38,7 @@ function effectiveMode() {
   return {
     input: mode.input === "voice" && !config.voice_available ? "text" : mode.input,
     reply: mode.reply === "spoken" && !config.speech_available ? "text" : mode.reply,
+    sky: mode.sky,
   };
 }
 function applyMode() {
@@ -54,6 +56,7 @@ document.querySelectorAll('#settings input').forEach((el) => el.addEventListener
   mode[el.name] = el.value;
   store.set("bublina." + el.name, el.value);
   applyMode();
+  if (el.name === "sky") setSkyMode(mode.sky);
 }));
 $("gear").addEventListener("click", (e) => { e.stopPropagation(); $("settings").classList.toggle("open"); });
 document.addEventListener("click", (e) => {
@@ -253,10 +256,6 @@ window.addEventListener("blur", stopRecording);
 // ---------------------------------------------------------------- greeting
 // Bublina's first line in the chat. It only lives in the page: it is not sent
 // to Claude and does not count as a turn.
-function timeOfDay() {
-  const h = new Date().getHours();
-  return h >= 5 && h < 9 ? "dawn" : h >= 9 && h < 18 ? "day" : h >= 18 && h < 21 ? "dusk" : "night";
-}
 function greet() {
   addBubble("bot", t.greeting[timeOfDay()] || t.greeting.day, "greeting");
 }
@@ -284,6 +283,9 @@ function applyLanguage(lang) {
   setState("idle");
 }
 
+mode.sky = store.get("bublina.sky") === "night" ? "night" : "live";
+const skyReady = startSky(mode.sky);
+
 (async () => {
   try {
     const res = await fetch("/api/config");
@@ -295,5 +297,6 @@ function applyLanguage(lang) {
   mode.input = store.get("bublina.input") || config.default_input || "voice";
   mode.reply = store.get("bublina.reply") || config.default_reply || "spoken";
   applyMode();
+  await skyReady;  // the greeting follows the real time of day
   greet();
 })();

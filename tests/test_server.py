@@ -24,8 +24,8 @@ def test_index_and_config(client):
 
 def test_page_assets_are_served_fresh(client):
     page = client.get("/").text
-    for path in ("/static/css/base.css", "/static/css/face.css", "/static/js/main.js",
-                 "/static/js/face.js", "/static/js/chat.js", "/static/js/i18n.js"):
+    for path in ("/static/css/base.css", "/static/css/face.css", "/static/css/sky.css", "/static/js/main.js",
+                 "/static/js/face.js", "/static/js/chat.js", "/static/js/i18n.js", "/static/js/sky.js"):
         r = client.get(path)
         assert r.status_code == 200, path
         assert r.headers["cache-control"] == "no-cache"

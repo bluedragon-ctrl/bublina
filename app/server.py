@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
 from .config import ROOT, Settings
+from .sky import sky_state
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bublina")
@@ -130,6 +131,12 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             "voice_available": settings.stt_available,
             "speech_available": settings.tts_available,
         }
+
+    @app.get("/api/sky")
+    def api_sky():
+        # The page's background: time of day and weather. No AI call, no keys;
+        # the weather comes from the weather tool's cache.
+        return sky_state(settings)
 
     @app.post("/api/chat")
     def api_chat(body: ChatRequest, request: Request, response: Response):
