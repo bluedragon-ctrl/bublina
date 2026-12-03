@@ -53,6 +53,21 @@ def _fresh_weather_cache():
     ("days_until(3, 12)", "0"),
     ("days_until(1, 1)", "29"),
     ("days_until(1, 9, 2027)", "272"),
+    ("is_prime(97)", "yes"),
+    ("is_prime(91)", "no"),
+    ("is_prime(2)", "yes"),
+    ("is_prime(1)", "no"),
+    ("gcd(12, 18)", "6"),
+    ("lcm(4, 6, 10)", "60"),
+    ("times_table(7)", "7, 14, 21, 28, 35, 42, 49, 56, 63, 70"),
+    ("times_table(3, 12)", "3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36"),
+    ('convert(2.5, "km", "m")', "2500"),
+    ('convert(3, "dkg", "g")', "30"),
+    ('convert(0.3, "l", "dl")', "3"),
+    ('convert(90, "min", "h")', "1.5"),
+    ('convert(1, "ha", "m²")', "10000"),
+    ('convert(100, "C", "F")', "212"),
+    ('convert(5, "km", "m") * 2', "10000"),
 ])
 def test_calculate(expr, expected):
     assert tools.calculate(expr, TODAY) == expected
@@ -63,6 +78,9 @@ def test_calculate(expr, expected):
     "open('x')", "abc", "2 +", "(1).__class__", "[1, 2]", "'a' * 3", "True + 1",
     "sqrt(-1)", "(-8) ** (1 / 3)", "days_until(31, 2)", "random(1, 2.5)", "random(0, 10 ** 12)",
     "sqrt(x=4)", "1" * 300,
+    "is_prime(2.5)", "is_prime(-3)", "is_prime(10 ** 13)", "gcd(1.5, 3)", "times_table(5, 100)",
+    'convert(1, "kg", "m")', 'convert("1", "km", "m")', 'convert(1, "verylongunitname", "m")',
+    'sqrt("4")', 'times_table(2) + 1',
 ])
 def test_calculate_rejects(expr):
     with pytest.raises(tools.ToolError):

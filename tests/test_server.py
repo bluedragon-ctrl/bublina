@@ -331,3 +331,43 @@ def test_blocked_tool_result_hides_tools_and_reply(client, fake):
     r = client.post("/api/chat", json={"text": "Jaké je počasí?"}).json()
     assert r["filtered"] == "output" and "tools" not in r
     assert _log_entries(client)[0]["tools"]  # the parent can still see what happened
+
+
+def test_same_reply_is_spoken_once_then_cached(client, fake):
+    for _ in range(2):
+        r = client.post("/api/chat", json={"text": "Vtip!", "speak": True}).json()
+        assert base64.b64decode(r["audio_base64"]) == b"ID3-fake-mp3"
+    assert len(fake.speak_calls) == 1
+    first, second = _log_entries(client)
+    assert first["tts_chars"] == len(fake.reply) and "tts_chars" not in second
+
+
+def test_reply_audio_cache_keeps_newest_files(client, fake, monkeypatch):
+    monkeypatch.setattr("app.assistant.TTS_CACHE_MAX_FILES", 2)
+    for i in range(4):
+        fake.reply = f"Odpověď číslo {i}."
+        client.post("/api/chat", json={"text": f"Otázka {i}", "speak": True})
+    assert len(list((client.app.state.assistant.settings.cache_dir / "tts").glob("*.mp3"))) == 2
+
+
+def test_text_only_reply_can_be_read_aloud_later(client, fake):
+    r = client.post("/api/chat", json={"text": "Ahoj", "speak": False}).json()
+    assert "audio_base64" not in r and fake.speak_calls == []
+    spoken = client.post("/api/speak", json={"reply_id": r["reply_id"]}).json()
+    assert base64.b64decode(spoken["audio_base64"]) == b"ID3-fake-mp3"
+    assert fake.speak_calls == [(fake.reply, "cs")]
+    entry = _log_entries(client)[-1]
+    assert entry["input_mode"] == "read_aloud" and entry["counted"] is False
+
+
+def test_read_aloud_only_speaks_this_sessions_replies(make_client, fake):
+    a, b = make_client(), make_client()
+    r = a.post("/api/chat", json={"text": "Ahoj", "speak": False}).json()
+    assert b.post("/api/speak", json={"reply_id": r["reply_id"]}).status_code == 404
+    assert a.post("/api/speak", json={"reply_id": "made-up"}).status_code == 404
+    assert fake.speak_calls == []
+
+
+def test_no_read_aloud_without_elevenlabs(make_client, fake):
+    c = make_client(elevenlabs_api_key="", elevenlabs_voice_id="")
+    assert "reply_id" not in c.post("/api/chat", json={"text": "Ahoj"}).json()

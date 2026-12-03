@@ -79,6 +79,9 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
           color: #fff; cursor: pointer; padding: 0; }
 .replay:hover { background: var(--pink-dark); }
 .replay svg { width: 20px; height: 20px; }
+.bubble.loading .replay { animation: replay-wait 1s ease-in-out infinite; }
+@keyframes replay-wait { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .bubble.loading .replay { animation: none; opacity: .6; } }
 /* tool cards: "Bublina used a tool" between the question and the answer */
 .toolcard { max-width: min(88%, 540px); margin-left: .4rem; background: #fff6d9; border: 2px dashed #c99a2e;
             border-radius: 1.1rem; padding: .5rem .9rem .55rem; color: var(--ink);

@@ -38,13 +38,15 @@ class FakeAPIs:
         self.fail_speak = False
         self.fail_stt = False
         self.tools = []  # ToolCall objects Claude "used"
+        self.usage = {}  # token counts Claude "reported"
 
     def think_full(self, history, text, settings=None, client=None):
         self.think_calls.append((list(history), text))
         if self.fail_think:
             raise self.fail_think
         emotion, clean = pipeline.split_emotion(self.reply)
-        return pipeline.Reply(text=clean, emotion=emotion, raw=self.reply, tools=list(self.tools))
+        return pipeline.Reply(text=clean, emotion=emotion, raw=self.reply, tools=list(self.tools),
+                               usage=dict(self.usage))
 
     def speak(self, text, language=None, settings=None):
         self.speak_calls.append((text, language))

@@ -128,10 +128,71 @@ def _days_until(today: date, day, month, year=None):
     return (target - today).days
 
 
+def _whole(x, name: str, low: int = 0, high: int = 10**12) -> int:
+    if isinstance(x, bool) or not float(x).is_integer() or not low <= x <= high:
+        raise ToolError(f"{name}() needs a whole number from {low} to {high}")
+    return int(x)
+
+
+def _is_prime(n):
+    n = _whole(n, "is_prime")
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    return all(n % d for d in range(3, math.isqrt(n) + 1, 2))
+
+
+def _gcd(*args):
+    return math.gcd(*(_whole(a, "gcd") for a in args))
+
+
+def _lcm(*args):
+    return math.lcm(*(_whole(a, "lcm", 1) for a in args))
+
+
+def _times_table(n, up_to=10):
+    n, up_to = _whole(n, "times_table", -1000, 1000), _whole(up_to, "times_table", 1, 20)
+    return ", ".join(str(n * i) for i in range(1, up_to + 1))
+
+
+# Units for convert(), in a base unit per kind. Czech schools use dkg and q too.
+_UNITS = {
+    "length": {"mm": 0.001, "cm": 0.01, "dm": 0.1, "m": 1, "km": 1000},
+    "mass": {"mg": 0.001, "g": 1, "dkg": 10, "dag": 10, "kg": 1000, "q": 100_000,
+             "t": 1_000_000},
+    "volume": {"ml": 0.001, "cl": 0.01, "dl": 0.1, "l": 1, "hl": 100,
+               "cm3": 0.001, "dm3": 1, "m3": 1000},
+    "area": {"mm2": 1e-6, "cm2": 1e-4, "dm2": 0.01, "m2": 1, "a": 100, "ha": 10_000,
+             "km2": 1_000_000},
+    "time": {"s": 1, "min": 60, "h": 3600, "day": 86400, "week": 604800},
+}
+_TEMPERATURES = ("c", "f", "k")
+
+
+def _convert(value, from_unit, to_unit):
+    if not isinstance(from_unit, str) or not isinstance(to_unit, str) or isinstance(value, str):
+        raise ToolError('convert() is written like convert(5, "km", "m")')
+    a, b = from_unit.strip().lower().replace("²", "2").replace("³", "3"), \
+        to_unit.strip().lower().replace("²", "2").replace("³", "3")
+    if a in _TEMPERATURES and b in _TEMPERATURES:
+        celsius = {"c": value, "f": (value - 32) * 5 / 9, "k": value - 273.15}[a]
+        return {"c": celsius, "f": celsius * 9 / 5 + 32, "k": celsius + 273.15}[b]
+    for table in _UNITS.values():
+        if a in table and b in table:
+            # round away float noise such as 0.30000000000000004
+            return round(value * table[a] / table[b], 10)
+    known = ", ".join(u for t in _UNITS.values() for u in t)
+    raise ToolError(f"cannot convert {from_unit} to {to_unit}; units: {known}, C, F, K")
+
+
 _FUNCTIONS = {
     "sqrt": math.sqrt, "abs": abs, "round": _round, "floor": math.floor, "ceil": math.ceil,
     "min": min, "max": max, "random": _random, "days_until": _days_until,
+    "is_prime": _is_prime, "gcd": _gcd, "lcm": _lcm, "times_table": _times_table,
+    "convert": _convert,
 }
+_STRING_ARGS = {"convert"}  # the only function that takes words (unit names)
 _CONSTANTS = {"pi": math.pi}
 
 # Symbols children (and Czech schools) use, mapped to Python operators.
@@ -141,8 +202,15 @@ _SYMBOLS = {"×": "*", "·": "*", "÷": "/", ":": "/", "^": "**", "−": "-", "�
 def _check_size(value):
     if isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
         raise ToolError("the number is too big")
-    if isinstance(value, float) and math.isinf(value):
+    if isinstance(value, float) and (math.isinf(value) or math.isnan(value)):
         raise ToolError("the number is too big")
+    return value
+
+
+def _number(value):
+    """Only plain numbers take part in + - * / (not yes/no or a times table)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ToolError("that result can't be used in a sum")
     return value
 
 
@@ -154,9 +222,9 @@ def _eval(node, today: date | None = None):
     if isinstance(node, ast.Name) and node.id in _CONSTANTS:
         return _CONSTANTS[node.id]
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
-        return _UNARY[type(node.op)](_eval(node.operand, today))
+        return _UNARY[type(node.op)](_number(_eval(node.operand, today)))
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-        left, right = _eval(node.left, today), _eval(node.right, today)
+        left, right = _number(_eval(node.left, today)), _number(_eval(node.right, today))
         if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
             raise ToolError("the exponent is too big")
         try:
@@ -167,7 +235,9 @@ def _eval(node, today: date | None = None):
             raise ToolError("the number is too big") from None
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             and node.func.id in _FUNCTIONS and not node.keywords):
-        args = [_eval(a, today) for a in node.args]
+        args = [a.value if (node.func.id in _STRING_ARGS and isinstance(a, ast.Constant)
+                            and isinstance(a.value, str) and len(a.value) <= 10)
+                else _eval(a, today) for a in node.args]
         func = _FUNCTIONS[node.func.id]
         if func is _days_until:
             func = functools.partial(_days_until, today or date.today())
@@ -182,6 +252,10 @@ def _eval(node, today: date | None = None):
 
 
 def format_number(value) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, str):  # times_table()
+        return value
     if isinstance(value, complex):
         raise ToolError("no real answer")
     if isinstance(value, float):
@@ -452,8 +526,13 @@ def definitions(settings: Settings) -> list[dict]:
             "floor(x), ceil(x), min(...), max(...), random(a, b) (a random whole number from a "
             "to b, both included; a die is random(1, 6), a coin is random(1, 2)), "
             "days_until(day, month) (days from today to the next such date, e.g. a birthday; "
-            "days_until(day, month, year) for an exact date). Use a dot for decimals. Examples: '347 * 28', '125 // 7', '125 % 7', '20 / 100 * 350', "
-            "'random(1, 6)', 'days_until(24, 12)'."
+            "days_until(day, month, year) for an exact date), is_prime(n) (yes or no), "
+            "gcd(a, b) and lcm(a, b) (for fractions), times_table(n) (n, 2n, ... 10n; "
+            "times_table(n, 20) goes to 20n), convert(value, \"from\", \"to\") for units: "
+            "mm cm dm m km, mg g dkg kg q t, ml cl dl l hl cm3 dm3 m3, mm2 cm2 dm2 m2 a ha km2, "
+            "s min h day week, and temperatures C F K. Use a dot for decimals. Examples: "
+            "'347 * 28', '125 // 7', '125 % 7', '20 / 100 * 350', 'random(1, 6)', "
+            "'days_until(24, 12)', 'is_prime(91)', 'convert(2.5, \"km\", \"m\")'."
         ),
         "input_schema": {
             "type": "object",

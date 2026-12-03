@@ -51,8 +51,11 @@ def test_think_sends_history_prompt_and_low_latency_settings(s):
     assert kw["thinking"] == {"type": "disabled"}
     assert kw["output_config"] == {"effort": "low"}
     assert "temperature" not in kw
-    assert kw["system"].startswith("You are Bublina,")
-    assert "{ASSISTANT_NAME}" not in kw["system"]
+    base, date = kw["system"]
+    assert base["text"].startswith("You are Bublina,")
+    assert "{ASSISTANT_NAME}" not in base["text"]
+    # tools + base prompt are cached; the per-minute date line comes after the breakpoint
+    assert base["cache_control"] == {"type": "ephemeral"} and "cache_control" not in date
     assert len(history) == 2  # not mutated
 
 
@@ -235,7 +238,8 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
     assert results_turn == {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "tu_1", "content": "9716", "is_error": False}]}
+        {"type": "tool_result", "tool_use_id": "tu_1", "content": "9716", "is_error": False,
+         "cache_control": {"type": "ephemeral"}}]}
     assert len(first["messages"]) == 1  # the request list itself was not mutated
 
 
@@ -274,4 +278,28 @@ def test_think_offers_weather_when_configured(s):
 def test_system_prompt_ends_with_date_line(s):
     client = FakeClient(_msg(_text("Ahoj!")))
     pipeline.think([], "Jaký je dnes den?", settings=s, client=client)
-    assert client.kwargs["system"].splitlines()[-1].startswith("Right now it is ")
+    assert client.kwargs["system"][-1]["text"].startswith("Right now it is ")
+
+
+def test_think_sums_token_usage_over_tool_rounds(s):
+    def usage(i, o, r, w):
+        return SimpleNamespace(input_tokens=i, output_tokens=o, cache_read_input_tokens=r,
+                               cache_creation_input_tokens=w)
+    first = _msg(_tool_use("calculate", {"expression": "2+2"}), stop="tool_use")
+    first.usage = usage(100, 20, 0, 1500)
+    second = _msg(_text("[happy] Čtyři!"))
+    second.usage = usage(30, 10, 1600, 0)
+    reply = pipeline.think_full([], "x", settings=s, client=ScriptedClient(first, second))
+    assert reply.usage == {"input_tokens": 130, "output_tokens": 30,
+                           "cache_read_input_tokens": 1600, "cache_creation_input_tokens": 1500}
+
+
+def test_tool_rounds_keep_at_most_one_message_breakpoint(s):
+    loop = [_msg(_tool_use("calculate", {"expression": "1+1"}, f"tu_{i}"), stop="tool_use")
+            for i in range(pipeline.MAX_TOOL_ROUNDS)]
+    client = ScriptedClient(*loop, _msg(_text("[happy] Dva!")))
+    pipeline.think_full([], "x", settings=s, client=client)
+    last = client.requests[-1]["messages"]
+    marks = [b for m in last if isinstance(m["content"], list) for b in m["content"]
+             if isinstance(b, dict) and "cache_control" in b]
+    assert len(marks) == 1 and marks[0] is last[-1]["content"][-1]

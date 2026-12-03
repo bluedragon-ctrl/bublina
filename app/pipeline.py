@@ -59,6 +59,7 @@ class Reply:
     emotion: str   # one of EMOTIONS
     raw: str       # text with the tag, kept in the conversation history
     tools: list[tools.ToolCall] = field(default_factory=list)  # tools used, in order
+    usage: dict[str, int] = field(default_factory=dict)  # tokens, summed over all calls
 
 
 def split_emotion(raw: str) -> tuple[str, str]:
@@ -203,10 +204,16 @@ def think_full(
         client = _anthropic_client(s.anthropic_api_key)
 
     messages = [*history, {"role": "user", "content": text}]
-    # The base prompt is cached; the date line changes every minute.
-    system = f"{_system_prompt(s)}\n\n{tools.date_line(s)}"
+    # Prompt caching: tools and the base prompt never change, so they are cached
+    # (the breakpoint on the first block covers the tools too: they come first).
+    # The date line changes every minute, so it sits after the breakpoint.
+    system = [
+        {"type": "text", "text": _system_prompt(s), "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": tools.date_line(s)},
+    ]
     tool_defs = tools.definitions(s)
     calls: list[tools.ToolCall] = []
+    usage: dict[str, int] = {}
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         request: dict = dict(
@@ -224,6 +231,7 @@ def think_full(
             if round_no == MAX_TOOL_ROUNDS:  # out of rounds: answer with what you have
                 request["tool_choice"] = {"type": "none"}
         response = _create(client, request)
+        _add_usage(usage, response)
 
         if response.stop_reason == "refusal":
             raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
@@ -236,7 +244,10 @@ def think_full(
             calls.append(call)
             results.append({"type": "tool_result", "tool_use_id": block.id,
                             "content": call.result, "is_error": not call.ok})
-        messages = [*messages, {"role": "assistant", "content": response.content},
+        # Cache everything so far: the next round repeats it word for word.
+        results[-1]["cache_control"] = {"type": "ephemeral"}
+        messages = [*_without_cache_marks(messages),
+                    {"role": "assistant", "content": response.content},
                     {"role": "user", "content": results}]
 
     raw = "".join(b.text for b in response.content if b.type == "text").strip()
@@ -245,7 +256,31 @@ def think_full(
     emotion, reply = split_emotion(raw)
     if not reply:
         raise PipelineError(f"Claude returned no text (stop_reason={response.stop_reason})")
-    return Reply(text=reply, emotion=emotion, raw=raw, tools=calls)
+    return Reply(text=reply, emotion=emotion, raw=raw, tools=calls, usage=usage)
+
+
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                "cache_creation_input_tokens")
+
+
+def _add_usage(total: dict[str, int], response) -> None:
+    usage = getattr(response, "usage", None)
+    for name in USAGE_FIELDS:
+        value = getattr(usage, name, None)
+        if isinstance(value, int):
+            total[name] = total.get(name, 0) + value
+
+
+def _without_cache_marks(messages: list[dict]) -> list[dict]:
+    """Copy of ``messages`` without earlier tool-round breakpoints (at most 4 are allowed)."""
+    out = []
+    for m in messages:
+        if isinstance(m.get("content"), list) and any(
+                isinstance(b, dict) and "cache_control" in b for b in m["content"]):
+            m = {**m, "content": [{k: v for k, v in b.items() if k != "cache_control"}
+                                  if isinstance(b, dict) else b for b in m["content"]]}
+        out.append(m)
+    return out
 
 
 def _create(client: anthropic.Anthropic, request: dict):

@@ -20,6 +20,8 @@ log = logging.getLogger("bublina")
 
 SESSION_TTL_SECONDS = 2 * 60 * 60
 MAX_TEXT_CHARS = 500
+TTS_CACHE_MAX_FILES = 500   # spoken replies kept on disk (~10-30 KB each)
+SPEAKABLE_PER_SESSION = 20  # recent replies a page may ask to hear (read-aloud button)
 
 # Face shown with each fixed line (Claude picks the emotion for its own replies).
 LINE_EMOTIONS = {
@@ -41,12 +43,16 @@ class TurnResult:
     emotion: str = pipeline.DEFAULT_EMOTION
     timings_ms: dict[str, int] = field(default_factory=dict)
     tools: list[dict] = field(default_factory=list)  # tools Claude used (shown on the page)
+    reply_id: str | None = None  # lets a text-only page ask for the audio later
 
 
 @dataclass
 class _Session:
     history: list[dict] = field(default_factory=list)
     last_seen: float = field(default_factory=time.monotonic)
+    # reply_id -> (text, language): only these may be spoken on request, so the
+    # read-aloud endpoint can't be used to make ElevenLabs say anything else.
+    speakable: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 class SessionStore:
@@ -84,6 +90,20 @@ class SessionStore:
             keep = max(self.max_turns, 0) * 2
             session.history = session.history[-keep:] if keep else []
             session.last_seen = time.monotonic()
+
+    def remember_reply(self, sid: str, text: str, language: str) -> str:
+        reply_id = secrets.token_urlsafe(8)
+        with self._lock:
+            session = self._sessions.setdefault(sid, _Session())
+            session.speakable[reply_id] = (text, language)
+            while len(session.speakable) > SPEAKABLE_PER_SESSION:
+                session.speakable.pop(next(iter(session.speakable)))
+        return reply_id
+
+    def speakable(self, sid: str, reply_id: str) -> tuple[str, str] | None:
+        with self._lock:
+            session = self._sessions.get(sid)
+            return session.speakable.get(reply_id) if session else None
 
     def clear(self, sid: str) -> None:
         with self._lock:
@@ -136,6 +156,57 @@ class Assistant:
             log.warning("could not cache line audio: %s", exc)
         return audio
 
+    def speak_cached(self, text: str, language: str | None) -> tuple[bytes, bool]:
+        """Spoken reply, reusing an earlier recording of the same words.
+
+        Returns ``(mp3, from_cache)``. Repeated jokes, riddles and replays cost
+        no ElevenLabs characters. The oldest files go beyond TTS_CACHE_MAX_FILES.
+        """
+        s = self.settings
+        digest = hashlib.sha1(
+            f"{s.elevenlabs_voice_id}|{s.tts_model}|{language}|{text}".encode()
+        ).hexdigest()[:20]
+        folder = s.cache_dir / "tts"
+        path = folder / f"{digest}.mp3"
+        try:
+            audio = path.read_bytes()
+            path.touch()  # recently used: keep it longer
+            return audio, True
+        except OSError:
+            pass
+        audio = pipeline.speak(text, language=language, settings=s)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(audio)
+            files = sorted(folder.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+            for old in files[:-TTS_CACHE_MAX_FILES]:
+                old.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("could not cache reply audio: %s", exc)
+        return audio, False
+
+    def speak_reply(self, sid: str, reply_id: str) -> bytes | None:
+        """Audio for an earlier reply of this session (the read-aloud button)."""
+        found = self.sessions.speakable(sid, reply_id)
+        if not found or not self.settings.tts_available:
+            return None
+        text, lang = found
+        t0 = time.perf_counter()
+        try:
+            audio, cached = self.speak_cached(text, lang)
+        except pipeline.PipelineError as exc:
+            log.error("read-aloud failed: %s", exc)
+            return None
+        entry = {"session": sid[:8], "input_mode": "read_aloud", "reply_mode": "spoken",
+                 "reply": text, "language": lang,
+                 "counted": False, "tts_chars": 0 if cached else len(text),
+                 "timings_ms": {"tts": _ms(t0)}}
+        try:
+            self.turn_log.append(entry)
+        except OSError as exc:
+            log.error("could not write log: %s", exc)
+        return audio
+
     def warm_line_cache(self) -> None:
         """Pre-generate the fixed lines (best effort, call in the background)."""
         for lang in self.lines:
@@ -146,7 +217,8 @@ class Assistant:
         return detected or pipeline.guess_language(text, self.settings.language)
 
     def _log(self, sid: str, input_mode: str, child_text: str | None, result: TurnResult,
-             counted: bool, speak: bool, error: str | None = None) -> None:
+             counted: bool, speak: bool, error: str | None = None,
+             usage: dict | None = None, tts_chars: int = 0) -> None:
         entry = {
             "session": sid[:8],
             "input_mode": input_mode,
@@ -161,6 +233,10 @@ class Assistant:
         }
         if result.tools:
             entry["tools"] = result.tools
+        if usage:
+            entry["usage"] = usage  # Claude tokens, for the cost estimate on /parent
+        if tts_chars:
+            entry["tts_chars"] = tts_chars  # characters ElevenLabs billed (cache hits: 0)
         if error:
             entry["error"] = error
         try:
@@ -237,11 +313,13 @@ class Assistant:
         history = self.sessions.history(sid)
         filtered: str | None = None
         tool_calls: list[dict] = []
+        usage: dict = {}
         t0 = time.perf_counter()
         try:
             answer = pipeline.think_full(history, text, settings=self.settings)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
+            usage = dict(getattr(answer, "usage", None) or {})
         except pipeline.ClaudeRefused as exc:
             log.warning("%s", exc)
             reply, filtered = self.line("fallback", lang), "refusal"
@@ -270,24 +348,30 @@ class Assistant:
                             tools=tool_calls)
 
         error = None
+        tts_chars = 0
         if speak:
             t0 = time.perf_counter()
             try:
                 if filtered:
                     result.audio = self.line_audio("fallback", lang)
                 else:
-                    result.audio = pipeline.speak(reply, language=lang, settings=self.settings)
+                    result.audio, cached = self.speak_cached(reply, lang)
+                    tts_chars = 0 if cached else len(reply)
             except pipeline.PipelineError as exc:
                 # The text reply is still shown; the child just doesn't hear it.
                 log.error("text-to-speech failed: %s", exc)
                 error = f"tts: {exc}"
             timings["tts"] = _ms(t0)
 
+        elif not filtered and self.settings.tts_available:
+            result.reply_id = self.sessions.remember_reply(sid, reply, lang)
+
         self._print_timings(timings)
         counted = self._countable(speak)
         if counted:
             self.limiter.add(self.turn_log.today())
-        self._log(sid, input_mode, text, result, counted, speak, error)
+        self._log(sid, input_mode, text, result, counted, speak, error,
+                  usage=usage, tts_chars=tts_chars)
         return result
 
     def _countable(self, speak: bool) -> bool:

@@ -104,13 +104,48 @@ function playUrl(url) {
     player.play().then(startLipSync).catch(() => resolve());
   }).then(() => { if (state === "speaking") setState("idle"); });
 }
+// The newest answer's replay, for the R key.
+let replayLast = null;
+const busy = () => state === "thinking" || state === "listening";
+
 function replayButton(bubble, url) {
-  addReplay(bubble, t.replay, () => {
-    if (state === "thinking" || state === "listening") return;
+  const replay = () => {
+    if (busy()) return;
     stopSpeaking();
     unlockAudio();
     playUrl(url);
-  });
+  };
+  addReplay(bubble, t.replay, replay);
+  replayLast = replay;
+}
+
+// A text-only reply can still be heard: the server speaks it on request (only
+// replies it gave this browser) and the audio is kept for the next press.
+function readAloudButton(bubble, replyId) {
+  let url = null, loading = false;
+  const readAloud = async () => {
+    if (busy() || loading) return;
+    stopSpeaking();
+    unlockAudio();
+    if (!url) {
+      loading = true;
+      bubble.classList.add("loading");
+      try {
+        const res = await fetch("/api/speak", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reply_id: replyId }),
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && data.audio_base64) url = audioUrl(data.audio_base64);
+      } catch (e) { console.error(e); }
+      loading = false;
+      bubble.classList.remove("loading");
+      if (!url || busy()) return;
+    }
+    playUrl(url);
+  };
+  addReplay(bubble, t.readAloud, readAloud);
+  replayLast = readAloud;
 }
 
 // ---------------------------------------------------------------- turns
@@ -131,7 +166,10 @@ async function handleResponse(res, pendingBubble) {
     const url = audioUrl(data.audio_base64);
     replayButton(botBubble, url);
     await playUrl(url);
-  } else setState("idle");
+  } else {
+    if (data.reply_id) readAloudButton(botBubble, data.reply_id);
+    setState("idle");
+  }
 }
 
 function oops(pendingBubble) {
@@ -253,6 +291,12 @@ document.addEventListener("keyup", (e) => {
 });
 window.addEventListener("blur", stopRecording);
 
+// R = hear the last answer again (pressing it while she speaks starts it over).
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "KeyR" || e.repeat || typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (replayLast) { e.preventDefault(); replayLast(); }
+});
+
 // ---------------------------------------------------------------- greeting
 // Bublina's first line in the chat. It only lives in the page: it is not sent
 // to Claude and does not count as a turn.
@@ -266,6 +310,7 @@ $("new").addEventListener("click", async () => {
   setEmotion("neutral");
   clearChat();
   releaseAudio();
+  replayLast = null;
   greet();
   try { await fetch("/api/reset", { method: "POST" }); } catch (e) { console.error(e); }
 });
