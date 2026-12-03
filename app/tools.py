@@ -698,7 +698,12 @@ def definitions(settings: Settings) -> list[dict]:
                 "(translate, rotate, scale). No text, no style, no images, no gradients. "
                 "Keep it very simple, like a cheerful sticker a five-year-old would draw: "
                 "5 to 15 big shapes, flat colours, thick dark outlines (stroke=\"#333\" "
-                "stroke-width=\"2\"), whole numbers, the thing big in the middle. "
+                "stroke-width=\"2\"), whole numbers. Use most of the canvas, roughly from 10 "
+                "to 90, with the thing in the middle. Parts must touch or overlap; nothing "
+                "floats. Draw back parts first (legs, tail, far wing), then the body, then the "
+                "head and face. Show what makes the thing recognisable, bigger than in real "
+                "life: the giraffe's long neck, the elephant's trunk, the dragon's spikes, "
+                "wings and fire. "
                 "Use colour names (red, orange, gold, green, skyblue, royalblue, purple, pink, "
                 "brown, black, white, gray) or #rgb. Example, a cat face: "
                 '<svg viewBox="0 0 100 100"><polygon points="25,40 30,12 48,32" fill="orange" '
@@ -706,7 +711,16 @@ def definitions(settings: Settings) -> list[dict]:
                 'fill="orange" stroke="#333" stroke-width="2"/><circle cx="50" cy="55" r="32" '
                 'fill="orange" stroke="#333" stroke-width="2"/><circle cx="38" cy="50" r="4"/>'
                 '<circle cx="62" cy="50" r="4"/><polygon points="46,62 54,62 50,67" fill="pink"/>'
-                '</svg>'
+                '</svg> Example, a pig from the side: <svg viewBox="0 0 100 100">'
+                '<rect x="26" y="58" width="9" height="22" fill="pink" stroke="#333" '
+                'stroke-width="2"/><rect x="54" y="58" width="9" height="22" fill="pink" '
+                'stroke="#333" stroke-width="2"/><path d="M18 50 q-8 -4 -4 -12" fill="none" '
+                'stroke="#333" stroke-width="2"/><ellipse cx="44" cy="52" rx="28" ry="19" '
+                'fill="pink" stroke="#333" stroke-width="2"/><polygon points="64,32 67,18 78,30" '
+                'fill="pink" stroke="#333" stroke-width="2"/><circle cx="72" cy="42" r="15" '
+                'fill="pink" stroke="#333" stroke-width="2"/><ellipse cx="86" cy="46" rx="5" '
+                'ry="7" fill="hotpink" stroke="#333" stroke-width="2"/><circle cx="76" cy="38" '
+                'r="2"/></svg>'
             ),
             "input_schema": {
                 "type": "object",
