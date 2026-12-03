@@ -76,7 +76,7 @@ Open <http://localhost:8000>.
 | `MUSIC` | `true` | Offer the music tool (tunes on a piano in the browser). |
 | `SOUNDS` | `true` | Offer the sound tool (animal, weather and other sound effects in the browser). |
 | `WORD_GAME` | `true` | Offer the word game (like hangman, with bubbles). Set `false` on a device without a screen. |
-| `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
+| `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant; https://github.com/bluedragon-ctrl/bublina)` | How Bublina introduces itself to Wikipedia. It must contain a contact (web address or e-mail), or Wikipedia answers HTTP 403. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
 | `API_TRACE_TURNS` | `20` | How many recent turns keep their full API calls for *Under the hood* on the parent page (in memory only; `0` = off). |
