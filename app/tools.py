@@ -1,6 +1,6 @@
 """Tools Claude can call: a calculator (with random numbers), the weather,
-an encyclopedia (Wikipedia), a drawing board for simple pictures and a piano
-for tunes (see music.py).
+an encyclopedia (Wikipedia), a drawing board for simple pictures, a piano
+for tunes (see music.py) and sound effects (see sounds.py).
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import music
+from . import music, sounds
 from .config import Settings
 from .safety import Blocklist
 
@@ -64,10 +64,11 @@ class ToolCall:
     ms: int = 0
     picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
     music: dict | None = None    # play_music only: {title, tempo, notes} for the page's piano
+    sound: dict | None = None    # play_sound only: {guess, sounds: [...]} for the page to play
 
     def as_dict(self) -> dict:
         data = asdict(self)
-        for key in ("picture", "music"):
+        for key in ("picture", "music", "sound"):
             if data[key] is None:
                 del data[key]
         return data
@@ -778,6 +779,31 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["title"],
             },
         })
+    if settings.sounds_enabled:
+        names = "; ".join(f"{s.id} = {s.cs} / {s.en}" for s in sounds.catalogue().values())
+        tools.append({
+            "name": "play_sound",
+            "description": (
+                "Plays sound effects on the child's device, one after another. Use it when the "
+                "child asks how an animal or a thing sounds, wants to hear a sound, in a game "
+                "where the child guesses the sound, or now and then to bring a story to life "
+                "(the sound plays after you finish speaking). These are all the sounds there "
+                f"are: {names}. If the child asks for a sound that isn't in this list, say you "
+                "don't have it and offer a similar one."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sounds": {"type": "array", "minItems": 1, "maxItems": sounds.MAX_SOUNDS,
+                               "items": {"type": "string", "enum": list(sounds.catalogue())},
+                               "description": f"1 to {sounds.MAX_SOUNDS} sounds, played in order."},
+                    "guess": {"type": "boolean",
+                              "description": "True in a guessing game, so the screen doesn't "
+                                             "show what the sound is."},
+                },
+                "required": ["sounds"],
+            },
+        })
     return tools
 
 
@@ -798,6 +824,23 @@ def play_music(tool_input: dict) -> tuple[dict, dict, str]:
     length = round(music.seconds(parsed, tempo))
     return (shown, {"title": title, "tempo": tempo, "notes": parsed},
             f"The tune is playing for the child now (about {length} seconds).")
+
+
+def play_sound(tool_input: dict) -> tuple[dict, dict, str]:
+    """(input for logs and cards, sounds for the page, result for Claude)."""
+    try:
+        picked = sounds.pick(tool_input.get("sounds"))
+    except sounds.SoundError as exc:
+        raise ToolError(str(exc)) from None
+    guess = tool_input.get("guess") is True
+    shown = {"sounds": [s.id for s in picked]}
+    if guess:
+        shown["guess"] = True
+    page = {"guess": guess,
+            "sounds": [{"id": s.id, "emoji": s.emoji, "cs": s.cs, "en": s.en,
+                        "url": sounds.recording(s.id)} for s in picked]}
+    names = ", ".join(s.en for s in picked)
+    return shown, page, f"Playing for the child after you speak: {names}."
 
 
 def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
@@ -823,6 +866,10 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
         elif name == "play_music" and settings.music_enabled:
             shown, tune, result = play_music(tool_input)
             return ToolCall(name=name, input=shown, music=tune, result=result,
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif name == "play_sound" and settings.sounds_enabled:
+            shown, page, result = play_sound(tool_input)
+            return ToolCall(name=name, input=shown, sound=page, result=result,
                             ms=int((time.perf_counter() - start) * 1000))
         else:
             raise ToolError(f"unknown tool {name!r}")

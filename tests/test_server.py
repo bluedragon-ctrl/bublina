@@ -454,3 +454,15 @@ def test_tune_is_returned_and_logged(client, fake):
                            "input": {"title": "Rolničky", "song": "jingle-bells"},
                            "result": "playing", "ok": True, "music": tune}]
     assert _log_entries(client)[0]["tools"][0]["music"] == tune
+
+
+def test_sounds_are_returned_and_logged(client, fake):
+    from app.tools import ToolCall
+    sound = {"guess": False, "sounds": [{"id": "cow", "emoji": "🐄", "cs": "kráva",
+                                         "en": "cow", "url": None}]}
+    fake.reply = "[happy] Poslouchej!"
+    fake.tools = [ToolCall("play_sound", {"sounds": ["cow"]}, "playing", True, 1, sound=sound)]
+    r = client.post("/api/chat", json={"text": "Jak dělá kráva?"}).json()
+    assert r["tools"] == [{"name": "play_sound", "input": {"sounds": ["cow"]},
+                           "result": "playing", "ok": True, "sound": sound}]
+    assert _log_entries(client)[0]["tools"][0]["sound"] == sound

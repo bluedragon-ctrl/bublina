@@ -56,6 +56,10 @@ TUNE_CUT_OFF_NOTE = (
     "Your tune was too long and got cut off, so it was not played. Don't try again now: "
     "tell the child in one short sentence that the tune didn't work out this time."
 )
+SOUND_CUT_OFF_NOTE = (
+    "Your answer got too long and the sounds were cut off, so they were not played. Don't "
+    "try again now: tell the child in one short sentence that the sound didn't work out."
+)
 _EMOTION_TAG = re.compile(r"\[\s*([a-zA-Z_]+)\s*\]\s*")
 # Memory notes: short, so they cost little in every later request.
 SUMMARY_MAX_TOKENS = 250
@@ -282,8 +286,8 @@ def think_full(
                 title = block.input.get("title", "") if isinstance(block.input, dict) else ""
                 calls.append(tools.ToolCall(name=block.name, input={"title": str(title)},
                                             result="error: cut off", ok=False))
-            note = (TUNE_CUT_OFF_NOTE if uses[-1].name == "play_music"
-                    else PICTURE_CUT_OFF_NOTE)
+            note = {"play_music": TUNE_CUT_OFF_NOTE,
+                    "play_sound": SOUND_CUT_OFF_NOTE}.get(uses[-1].name, PICTURE_CUT_OFF_NOTE)
             messages = [*messages, {"role": "system", "content": note}]
             no_more_tools = True
             continue

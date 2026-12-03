@@ -269,7 +269,7 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
     first, second = client.requests
     # no weather configured
     assert [t["name"] for t in first["tools"]] == [
-        "calculate", "lookup_encyclopedia", "draw_picture", "play_music"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
     assert "tool_choice" not in first
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
@@ -308,7 +308,7 @@ def test_think_offers_weather_when_configured(s):
     reply = pipeline.think_full([], "x", settings=s2, client=client)
     assert reply.tools == []
     assert [t["name"] for t in client.kwargs["tools"]] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
 
 
 def test_system_prompt_ends_with_date_line(s):
@@ -424,6 +424,25 @@ def test_cut_off_tune_is_not_played_and_claude_explains(s):
     assert (call.name, call.ok, call.music) == ("play_music", False, None)
     assert client.requests[1]["messages"][-1] == {"role": "system",
                                                   "content": pipeline.TUNE_CUT_OFF_NOTE}
+
+
+def test_cut_off_sound_gets_its_own_note(s):
+    client = ScriptedClient(
+        _msg(_tool_use("play_sound", {"sounds": ["cow"]}), stop="max_tokens"),
+        _msg(_text("[caring] Zvuk se nepovedl.")),
+    )
+    reply = pipeline.think_full([], "Jak dělá kráva?", settings=s, client=client)
+    assert [(c.name, c.ok) for c in reply.tools] == [("play_sound", False)]
+    assert client.requests[1]["messages"][-1]["content"] == pipeline.SOUND_CUT_OFF_NOTE
+
+
+def test_sounds_alone_do_not_raise_the_budget(s):
+    import dataclasses
+    only_sounds = dataclasses.replace(s, drawing_enabled=False, music_enabled=False)
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "x", settings=only_sounds, client=client)
+    assert "play_sound" in [t["name"] for t in client.kwargs["tools"]]
+    assert client.kwargs["max_tokens"] == 300
 
 
 def test_drawing_can_be_turned_off(s):

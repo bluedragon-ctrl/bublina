@@ -111,6 +111,10 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 .tool-notes span { min-width: 1.6em; padding: 0 .25rem; text-align: center; border-radius: .4rem;
                    background: #fff; transition: background .1s, transform .1s; }
 .tool-notes span.on { background: #fbbf24; transform: scale(1.15); }
+.tool-sounds .tool-notes { gap: .4rem; font-size: 1.05rem; }
+.tool-sounds .tool-notes span { padding: .1rem .5rem; background: rgba(255,255,255,.55); }
+.tool-sounds .tool-notes span.hidden { cursor: pointer; }
+.tool-sounds .tool-notes span.on { background: #fbbf24; }
 @keyframes pop { from { transform: translateY(10px) scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* ---------- controls: talk button under the face ---------- */

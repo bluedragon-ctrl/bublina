@@ -31,6 +31,12 @@ function context() {
   return ctx;
 }
 
+// The shared audio context and output (for sound effects), or null.
+export function audio() {
+  const c = context();
+  return c ? { ctx: c, out } : null;
+}
+
 // Call from a button press or key press: browsers only start audio after one.
 export function unlockMusic() {
   const c = context();
