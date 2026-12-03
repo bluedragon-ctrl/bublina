@@ -747,15 +747,18 @@ def definitions(settings: Settings) -> list[dict]:
                 "Plays a tune on the piano on the child's screen. Use it when the child asks you "
                 "to play, sing or make music, or in a game where the child guesses the song. "
                 f"For a known song, give its id; these are all the songs you know: {songs}. "
-                "Never write down a known song from memory, and for any other existing song say "
-                "you don't know how it goes. To make up a new tune, write notes instead: one note "
+                "Never write down a known song from memory: if the child names an existing song "
+                "that isn't in this list, say you don't know how it goes. If the child wants a "
+                "song about something (a cat, dinosaurs) or a kind of tune (happy, sad, sleepy, "
+                "a march, rain), make up a new one. To make up a new tune, write notes: one note "
                 "per word, a letter C D E F G A B with an octave (C4 is middle C), # or b for "
                 "sharp or flat, R for a rest, then the length /1 whole, /2 half, /4 quarter, "
                 "/8 eighth, /16 sixteenth, with a dot for half as long again (G4/4.). A note "
                 "without a length keeps the previous one. Keep new tunes short and singable: "
-                "8 to 32 notes between C4 and B5, in C major, mostly small steps, repeat a "
-                "short idea, end on C. Happy tunes are faster (tempo 120 to 140), sleepy ones "
-                "slower (70 to 90). Example: 'C4/4 E4 G4 E4 F4 A4 G4/2 E4/4 D4 C4/2'."
+                "8 to 32 notes between C4 and B5, mostly small steps, repeat a short idea. "
+                "Happy tunes: C major, end on C, faster (tempo 120 to 140). Sad or sleepy "
+                "tunes: slower (60 to 90); sad ones in A minor, ending on A. Example: "
+                "'C4/4 E4 G4 E4 F4 A4 G4/2 E4/4 D4 C4/2'."
             ),
             "input_schema": {
                 "type": "object",
