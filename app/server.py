@@ -311,7 +311,7 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
 
 def day_stats(entries: list[dict], settings: Settings) -> dict:
     """Numbers for the summary box on the parent page."""
-    turns = [x for x in entries if x.get("input_mode") != "read_aloud"]
+    turns = [x for x in entries if x.get("input_mode") not in ("read_aloud", "memory")]
     filtered = Counter(str(x.get("filtered")) for x in turns if x.get("filtered"))
     tools = Counter(str(c.get("name")) for x in turns for c in x.get("tools") or []
                     if isinstance(c, dict))
@@ -336,7 +336,8 @@ def day_stats(entries: list[dict], settings: Settings) -> dict:
         "claude_cost": claude_cost,
         "tts_chars": tts_chars,
         "tts_cost": tts_chars / 1000 * settings.tts_price_per_1k_chars,
-        "read_aloud": len(entries) - len(turns),
+        "read_aloud": sum(1 for x in entries if x.get("input_mode") == "read_aloud"),
+        "memory": sum(1 for x in entries if x.get("input_mode") == "memory"),
     }
 
 
@@ -360,7 +361,7 @@ def _stats_html(entries: list[dict], settings: Settings) -> str:
         tts += ' <span class="muted">(set TTS_PRICE_PER_1K_CHARS for a price)</span>'
     return f"""<div class="stats">
  <b>{st["turns"]}</b> turns ({st["voice"]} asked by voice, {st["counted"]} counted toward the limit)
- · filtered: {filtered}{f' · read aloud: {st["read_aloud"]}' if st["read_aloud"] else ""}<br>
+ · filtered: {filtered}{f' · read aloud: {st["read_aloud"]}' if st["read_aloud"] else ""}{f' · memory notes: {st["memory"]}' if st["memory"] else ""}<br>
  Tools: {tools}<br>
  Claude: {all_in:,} tokens in{cache}, {t.get("output_tokens", 0):,} out ≈ <b>${st["claude_cost"]:.4f}</b>
  · Speech: {tts}

@@ -49,6 +49,8 @@ class TurnResult:
 @dataclass
 class _Session:
     history: list[dict] = field(default_factory=list)
+    summary: str = ""          # memory notes about turns no longer in ``history``
+    summarizing: bool = False  # a summary is being written in the background
     last_seen: float = field(default_factory=time.monotonic)
     # reply_id -> (text, language): only these may be spoken on request, so the
     # read-aloud endpoint can't be used to make ElevenLabs say anything else.
@@ -56,11 +58,18 @@ class _Session:
 
 
 class SessionStore:
-    """Conversation history per browser session, in memory only."""
+    """Conversation history per browser session, in memory only.
 
-    def __init__(self, max_turns: int, ttl: float = SESSION_TTL_SECONDS):
+    The newest ``max_turns`` exchanges are kept word for word. With
+    ``summarize`` on, older ones are not just dropped: ``add_exchange`` hands
+    them out to be folded into short memory notes (``finish_summary``).
+    """
+
+    def __init__(self, max_turns: int, ttl: float = SESSION_TTL_SECONDS,
+                 summarize: bool = False):
         self.max_turns = max_turns
         self.ttl = ttl
+        self.summarize = summarize and max_turns > 0
         self._sessions: dict[str, _Session] = {}
         self._lock = threading.Lock()
 
@@ -80,16 +89,51 @@ class SessionStore:
             session.last_seen = time.monotonic()
             return list(session.history)
 
-    def add_exchange(self, sid: str, user_text: str, reply: str) -> None:
+    def summary(self, sid: str) -> str:
+        with self._lock:
+            session = self._sessions.get(sid)
+            return session.summary if session else ""
+
+    def add_exchange(self, sid: str, user_text: str, reply: str
+                     ) -> tuple[str, list[dict]] | None:
+        """Store one exchange. Returns ``(notes, old_messages)`` when the oldest
+        turns should now be summarized, else None."""
         with self._lock:
             session = self._sessions.setdefault(sid, _Session())
             session.history += [
                 {"role": "user", "content": user_text},
                 {"role": "assistant", "content": reply},
             ]
-            keep = max(self.max_turns, 0) * 2
-            session.history = session.history[-keep:] if keep else []
             session.last_seen = time.monotonic()
+            keep = max(self.max_turns, 0) * 2
+            if not self.summarize:
+                session.history = session.history[-keep:] if keep else []
+                return None
+            # Safety net if summaries keep failing or lag behind.
+            session.history = session.history[-2 * keep:]
+            if len(session.history) <= keep or session.summarizing:
+                return None
+            # Fold everything except the newest half, so the next summary is
+            # several turns away and the latest turns stay word for word.
+            keep_after = max(self.max_turns // 2, 1) * 2
+            session.summarizing = True
+            return session.summary, list(session.history[:-keep_after])
+
+    def finish_summary(self, sid: str, folded: list[dict], notes: str | None) -> None:
+        """Replace the ``folded`` messages with ``notes`` (None: the summary
+        failed, so keep only the newest turns, as if summaries were off)."""
+        with self._lock:
+            session = self._sessions.get(sid)
+            if session is None:
+                return  # conversation was reset or expired meanwhile
+            session.summarizing = False
+            if notes is None:  # forget the oldest turns, as without summaries
+                session.history = session.history[-max(self.max_turns, 0) * 2:]
+                return
+            if session.history[:len(folded)] != folded:
+                return  # history changed meanwhile (trimmed by the safety net)
+            session.summary = notes
+            session.history = session.history[len(folded):]
 
     def remember_reply(self, sid: str, text: str, language: str) -> str:
         reply_id = secrets.token_urlsafe(8)
@@ -120,7 +164,11 @@ class Assistant:
         self.limiter = TurnLimiter(
             settings.max_turns_per_day, today, self.turn_log.count_counted(today)
         )
-        self.sessions = SessionStore(settings.max_history_turns)
+        self.sessions = SessionStore(settings.max_history_turns,
+                                     summarize=settings.summarize_history)
+        # How background work (memory notes) is started; tests run it inline.
+        self.run_in_background = lambda fn, *args: threading.Thread(
+            target=fn, args=args, daemon=True).start()
         self.turn_log.purge_old()
 
     # ------------------------------------------------------------ helpers
@@ -206,6 +254,25 @@ class Assistant:
         except OSError as exc:
             log.error("could not write log: %s", exc)
         return audio
+
+    def _summarize(self, sid: str, notes: str, folded: list[dict]) -> None:
+        """Fold old turns into the memory notes (runs after the reply was sent)."""
+        t0 = time.perf_counter()
+        try:
+            new_notes, usage = pipeline.summarize(notes, folded, settings=self.settings)
+        except pipeline.PipelineError as exc:
+            log.error("summary failed, older turns forgotten: %s", exc)
+            self.sessions.finish_summary(sid, folded, None)
+            return
+        self.sessions.finish_summary(sid, folded, new_notes)
+        # Logged so parents can see what Bublina remembers, and what it cost.
+        entry = {"session": sid[:8], "input_mode": "memory", "reply_mode": "notes",
+                 "reply": new_notes, "counted": False, "usage": usage,
+                 "timings_ms": {"summary": _ms(t0)}}
+        try:
+            self.turn_log.append(entry)
+        except OSError as exc:
+            log.error("could not write log: %s", exc)
 
     def warm_line_cache(self) -> None:
         """Pre-generate the fixed lines (best effort, call in the background)."""
@@ -311,12 +378,14 @@ class Assistant:
                                       timings, counted=counted)
 
         history = self.sessions.history(sid)
+        summary = self.sessions.summary(sid)
         filtered: str | None = None
         tool_calls: list[dict] = []
         usage: dict = {}
         t0 = time.perf_counter()
         try:
-            answer = pipeline.think_full(history, text, settings=self.settings)
+            answer = pipeline.think_full(history, text, summary=summary,
+                                         settings=self.settings)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
             usage = dict(getattr(answer, "usage", None) or {})
@@ -342,7 +411,8 @@ class Assistant:
             reply, filtered = self.line("fallback", lang), "output"
             raw, emotion = reply, LINE_EMOTIONS["fallback"]
 
-        self.sessions.add_exchange(sid, text, raw)
+        if to_fold := self.sessions.add_exchange(sid, text, raw):
+            self.run_in_background(self._summarize, sid, *to_fold)
         result = TurnResult(reply=reply, transcript=text, filtered=filtered,
                             language=lang, emotion=emotion, timings_ms=timings,
                             tools=tool_calls)

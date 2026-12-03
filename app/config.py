@@ -57,6 +57,7 @@ class Settings:
     language: str = "cs"
     max_reply_tokens: int = 300
     max_history_turns: int = 10
+    summarize_history: bool = True
 
     max_turns_per_day: int = 50
     count_blocked_turns: bool = True
@@ -112,6 +113,7 @@ class Settings:
             language=(e("LANGUAGE") or "cs").strip().lower(),
             max_reply_tokens=_int(e("MAX_REPLY_TOKENS"), 300),
             max_history_turns=_int(e("MAX_HISTORY_TURNS"), 10),
+            summarize_history=_bool(e("SUMMARIZE_HISTORY"), True),
             max_turns_per_day=_int(e("MAX_TURNS_PER_DAY"), 50),
             count_blocked_turns=_bool(e("COUNT_BLOCKED_TURNS"), True),
             count_text_only_turns=_bool(e("COUNT_TEXT_ONLY_TURNS"), True),
@@ -134,6 +136,11 @@ class Settings:
 
 def load_system_prompt(settings: Settings) -> str:
     text = (settings.prompts_dir / "system_prompt.md").read_text(encoding="utf-8")
+    return text.replace("{ASSISTANT_NAME}", settings.assistant_name).strip()
+
+
+def load_summary_prompt(settings: Settings) -> str:
+    text = (settings.prompts_dir / "summary_prompt.md").read_text(encoding="utf-8")
     return text.replace("{ASSISTANT_NAME}", settings.assistant_name).strip()
 
 

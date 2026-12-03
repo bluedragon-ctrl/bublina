@@ -39,14 +39,25 @@ class FakeAPIs:
         self.fail_stt = False
         self.tools = []  # ToolCall objects Claude "used"
         self.usage = {}  # token counts Claude "reported"
+        self.summaries = []  # (old notes, folded messages) per summarize() call
+        self.fail_summary = None
+        self.summary_text = "- Child is called Ema and likes cats."
+        self.summary_seen = []  # notes passed to each think_full call
 
-    def think_full(self, history, text, settings=None, client=None):
+    def think_full(self, history, text, summary="", settings=None, client=None):
         self.think_calls.append((list(history), text))
+        self.summary_seen.append(summary)
         if self.fail_think:
             raise self.fail_think
         emotion, clean = pipeline.split_emotion(self.reply)
         return pipeline.Reply(text=clean, emotion=emotion, raw=self.reply, tools=list(self.tools),
                                usage=dict(self.usage))
+
+    def summarize(self, summary, messages, settings=None, client=None):
+        self.summaries.append((summary, list(messages)))
+        if self.fail_summary:
+            raise self.fail_summary
+        return self.summary_text, {"input_tokens": 100, "output_tokens": 20}
 
     def speak(self, text, language=None, settings=None):
         self.speak_calls.append((text, language))
@@ -65,6 +76,7 @@ class FakeAPIs:
 def fake(monkeypatch) -> FakeAPIs:
     f = FakeAPIs()
     monkeypatch.setattr(pipeline, "think_full", f.think_full)
+    monkeypatch.setattr(pipeline, "summarize", f.summarize)
     monkeypatch.setattr(pipeline, "speak", f.speak)
     monkeypatch.setattr(pipeline, "transcribe_full", f.transcribe_full)
     return f
@@ -74,7 +86,10 @@ def fake(monkeypatch) -> FakeAPIs:
 def make_client(settings, fake):
     def _make(**overrides) -> TestClient:
         s = dataclasses.replace(settings, **overrides)
-        return TestClient(create_app(s, warm_cache=False))
+        client = TestClient(create_app(s, warm_cache=False))
+        # Memory notes run inline in tests, so results don't depend on timing.
+        client.app.state.assistant.run_in_background = lambda fn, *args: fn(*args)
+        return client
     return _make
 
 
