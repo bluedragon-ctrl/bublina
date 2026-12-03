@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game
+                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game, memory game
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -76,6 +76,7 @@ Open <http://localhost:8000>.
 | `MUSIC` | `true` | Offer the music tool (tunes on a piano in the browser). |
 | `SOUNDS` | `true` | Offer the sound tool (animal, weather and other sound effects in the browser). |
 | `WORD_GAME` | `true` | Offer the word game (like hangman, with bubbles). Set `false` on a device without a screen. |
+| `MEMORY_GAME` | `true` | Offer the memory game (pexeso, 5×5 bubble cards). Set `false` on a device without a screen. |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant; https://github.com/bluedragon-ctrl/bublina)` | How Bublina introduces itself to Wikipedia. It must contain a contact (web address or e-mail), or Wikipedia answers HTTP 403. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -133,6 +134,7 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Adding a sound:** add an entry to `app/sounds.json` and a recipe in `static/js/sounds.js`; a test checks that every sound has one.
 - **Games in a window:** some tools open a game the child plays on the screen, without Claude. Claude only starts it (one turn); after Bublina's reply a window opens. Each move goes to `POST /api/game/move` and is handled by the server, which costs nothing and doesn't count toward the daily limit. When the child closes the window (*Hotovo* after the game, or *Konec hry* to stop early), `POST /api/game/end` sends Claude one note with the result and Bublina comments on it (`input_mode` `game` in the log). A whole game is two turns. One game runs at a time per conversation; **↺ New conversation** or a server restart forgets it. Whatever Claude passes to start a game (a secret word, a hint) goes through the blocklist first. Secrets stay on the server until the game is over, so the page and the tool card can't give them away; *Under the hood* still shows them, in Claude's real request.
   - **Word game** (`word_game`): hangman (*šibenice*), but nobody hangs: 8 bubbles float under the board, and every wrong letter pops one. Claude picks the word (3–12 letters, one word) and a hint such as *zvíře*; the child taps letters or types them. Accents don't matter: *C* also uncovers *Č*, so the keyboard has just A–Z. After a lost game the missing letters show in orange. `WORD_GAME=false` turns it off.
+  - **Memory game** (`memory_game`): pexeso on a 5×5 grid: 12 pairs of bubble cards and Bublina in the middle square. Each card is a bubble with a colour and a face (happy, laughing, surprised, winking, silly, sleepy, in love, cool); a pair matches in both. The child turns two cards; a pair stays up, two different cards turn back after a moment. Claude only picks the level: *easy* gives every pair its own colour, *normal* uses six colours on two pairs each, so the faces matter. The layout stays on the server. `MEMORY_GAME=false` turns it off.
   - **Adding a game:**
     1. `app/games/<kind>.py`: a subclass of `Game` (`app/games/base.py` explains each method). `tool()` is the description and input Claude sees, `start()` builds the game from Claude's input, `move()` handles one move from the page, `state()` is what the page draws (no secrets while playing), and `result()` tells Claude how it went. Set `status` to `won`, `lost` or `done` when it's over.
     2. Add the class to `GAMES` in `app/games/__init__.py`, and a setting to turn it off if you like (`enabled()`).
@@ -200,7 +202,7 @@ app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (r
 app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds, games) and the date line
 app/music.py      the music tool's note format and songbook (songs.json)
 app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
-app/games/        games in a window: base.py (what every game has), word_game.py
+app/games/        games in a window: base.py (what every game has), word_game.py, memory_game.py
 app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter

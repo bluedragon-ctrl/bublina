@@ -13,8 +13,9 @@
 // status playing | won | lost | given_up | done.
 
 import wordGame from "./games/word_game.js";
+import memoryGame from "./games/memory_game.js";
 
-const GAMES = { word_game: wordGame };
+const GAMES = { word_game: wordGame, memory_game: memoryGame };
 
 export const gameModule = (state) => (state && GAMES[state.kind]) || null;
 

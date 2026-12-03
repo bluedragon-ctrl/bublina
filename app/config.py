@@ -80,6 +80,8 @@ class Settings:
     sounds_enabled: bool = True
     # The word game (like hangman, with bubbles); the page shows the board.
     word_game_enabled: bool = True
+    # The memory game (pexeso, 5×5 bubble cards); the page shows the cards.
+    memory_game_enabled: bool = True
 
     parent_pin: str = ""
     log_retention_days: int = 0
@@ -141,6 +143,7 @@ class Settings:
             music_enabled=_bool(e("MUSIC"), True),
             sounds_enabled=_bool(e("SOUNDS"), True),
             word_game_enabled=_bool(e("WORD_GAME"), True),
+            memory_game_enabled=_bool(e("MEMORY_GAME"), True),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             api_trace_turns=_int(e("API_TRACE_TURNS"), 20),
