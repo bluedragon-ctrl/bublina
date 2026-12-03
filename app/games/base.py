@@ -8,6 +8,9 @@ Claude. When the window closes, ``POST /api/game/end`` gives Claude one note
 
 To add a game, subclass ``Game`` (see word_game.py), add it to ``GAMES`` in
 ``__init__.py`` and write its page part in ``static/js/games/<kind>.js``.
+
+A game can also be started from the page's game menu, without Claude: then
+``from_menu`` builds it and the end is a fixed line, not a Claude turn.
 """
 from __future__ import annotations
 
@@ -45,6 +48,12 @@ class Game:
     def start(cls, tool_input: dict, settings: Settings) -> "Game":
         """A new game from Claude's tool input. Raises GameError."""
         raise NotImplementedError
+
+    @classmethod
+    def from_menu(cls, options: dict, language: str, settings: Settings) -> "Game":
+        """A new game the child picked in the game menu (no Claude). ``options``
+        come from the page, e.g. {"level": "normal"}. Raises GameError."""
+        raise GameError("this game can't be started from the menu")
 
     def shown_input(self) -> dict:
         """The tool input as the logs and the tool card show it: no secrets."""

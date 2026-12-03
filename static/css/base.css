@@ -171,6 +171,35 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 .wg-keys button.no { background: #fecaca; text-decoration: line-through; }
 @media (prefers-reduced-motion: reduce) { .wg-board span.new { animation: none; }
                                           .wg-bubbles .popping > svg:last-child { display: none; } }
+/* the memory game (games/memory_game.js): 5×5 cards that turn over, Bublina in the middle */
+.memory-game { margin: .6rem 0 .3rem; }
+.mg-grid { --n: 5; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: clamp(.25rem, 1.4vw, .5rem);
+           width: min(100%, calc(100dvh - 16rem)); min-width: min(100%, 15rem); margin: 0 auto; }
+.mg-card, .mg-me { aspect-ratio: 1; }
+.mg-card { padding: 0; border: none; background: none; cursor: pointer; perspective: 600px; font: inherit; }
+.mg-card:disabled { cursor: default; }
+.mg-card:focus-visible { outline: 3px solid #d63a78; outline-offset: 2px; border-radius: .8rem; }
+.mg-inner { position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d;
+            transition: transform .35s ease; }
+.mg-card.up .mg-inner { transform: rotateY(180deg); }
+.mg-back, .mg-front { position: absolute; inset: 0; border-radius: .8rem; backface-visibility: hidden;
+                      box-shadow: 0 3px 0 #c99a2e; }
+.mg-back { box-shadow: 0 3px 0 #9d4edd; }
+.mg-back { background: radial-gradient(circle at 30% 30%, transparent 0 10%, rgba(255,255,255,.85) 11% 14%, transparent 15%),
+                      radial-gradient(circle at 68% 60%, transparent 0 15%, rgba(255,255,255,.7) 16% 19%, transparent 20%),
+                      radial-gradient(circle at 33% 77%, transparent 0 6%, rgba(255,255,255,.6) 7% 10%, transparent 11%),
+                      linear-gradient(135deg, #a78bfa, #f472b6); border: 3px solid #fff; }
+.mg-card:hover:not(:disabled):not(.up) .mg-back { filter: brightness(1.08); }
+.mg-front { transform: rotateY(180deg); background: #fff; display: grid; place-items: center; padding: 6%; }
+.mg-front svg, .mg-me svg { width: 100%; height: 100%; }
+.mg-card.found .mg-front { background: #dcfce7; box-shadow: 0 3px 0 #86c99a; }
+.mg-card.pair .mg-front svg { animation: mg-pair .5s ease-out; }
+.memory-game.won .mg-card .mg-front svg { animation: mg-pair .6s ease-out; }
+.mg-me { display: grid; place-items: center; padding: 4%; animation: wobble 6s ease-in-out infinite; }
+.mg-stats { margin-top: .5rem; text-align: center; font-size: 1.1rem; font-weight: 700; color: #6b5214; }
+@keyframes mg-pair { 0% { transform: scale(1); } 45% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .mg-inner { transition: none; }
+  .mg-card.pair .mg-front svg, .memory-game.won .mg-card .mg-front svg, .mg-me { animation: none; } }
 @keyframes pop { from { transform: translateY(10px) scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* ---------- controls: talk button under the face ---------- */
@@ -211,6 +240,24 @@ body.text-input #textbox { display: flex; }
 @media (max-width: 599px) {
   body.text-input #face { width: min(30vw, 150px); height: min(30vw, 150px); }
 }
+
+/* ---------- game menu (main.js): games started without Claude ---------- */
+#games[hidden] { display: none; }
+#game-menu { position: fixed; top: 4.6rem; right: 4.2rem; z-index: 10; display: none; min-width: 240px;
+             background: #fff6d9; border: 3px solid #c99a2e; border-radius: 1.2rem; padding: .7rem;
+             box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: pop .2s ease-out; }
+#game-menu.open { display: grid; gap: .45rem; }
+#game-menu .gm-title { font-size: 1rem; font-weight: 700; color: #6b5214; padding: 0 .3rem .1rem; }
+#game-menu button { display: flex; align-items: center; gap: .7rem; padding: .45rem .9rem .45rem .5rem;
+                    border: none; border-radius: .9rem; background: #fff; color: var(--ink); font: inherit;
+                    font-size: 1.2rem; font-weight: 700; text-align: left; cursor: pointer; box-shadow: 0 3px 0 #c99a2e; }
+#game-menu button:hover, #game-menu button:focus-visible { background: #fde68a; }
+#game-menu button:active { transform: translateY(2px); box-shadow: 0 1px 0 #c99a2e; }
+.gm-icon { display: flex; flex: none; height: 2.6rem; width: 4rem; justify-content: center; }
+.gm-icon svg { width: 2.6rem; height: 2.6rem; }
+.gm-icon svg + svg { margin-left: -1.1rem; }
+@media (max-width: 520px) { #game-menu { right: .6rem; left: .6rem; }
+  #games { padding: 0; width: 48px; justify-content: center; } #games-label { display: none; } }
 
 /* ---------- settings ---------- */
 #settings { position: fixed; top: 4.6rem; right: 1rem; background: #fff; border-radius: 1rem; padding: 1rem;

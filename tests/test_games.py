@@ -1,9 +1,11 @@
+import random
 from pathlib import Path
 
 import pytest
 
 from app import games, tools
 from app.config import PROMPTS_DIR, Settings
+from app.games.memory_game import CELLS, CENTER, PAIRS, MemoryGame
 from app.games.word_game import BUBBLES, WordGame
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -119,3 +121,105 @@ def test_long_words_and_the_letter_count_for_claude(s):
     assert call.ok and call.input["letters"] == 12 and len(call.game["board"]) == 12
     assert "exactly 12 letters" in call.result
     assert not tools.run("word_game", {"word": "a" * 13}, s, slot).ok
+
+
+# ------------------------------------------------------------ the memory game
+
+def _pairs(game):
+    """Squares of each pair: {(colour, face): [a, b]}."""
+    found = {}
+    for i, card in enumerate(game.cards):
+        if card:
+            found.setdefault(card, []).append(i)
+    return found
+
+
+@pytest.mark.parametrize("level", ["easy", "normal"])
+def test_memory_deal_has_twelve_pairs_and_bublina_in_the_middle(level):
+    game = MemoryGame(level, random.Random(1))
+    assert len(game.cards) == CELLS and game.cards[CENTER] is None
+    pairs = _pairs(game)
+    assert len(pairs) == PAIRS and all(len(squares) == 2 for squares in pairs.values())
+    colors = [color for color, _ in pairs]
+    assert len(set(colors)) == (PAIRS if level == "easy" else PAIRS // 2)
+
+
+def test_memory_pairs_misses_and_winning():
+    game = MemoryGame("normal", random.Random(2))
+    pairs = list(_pairs(game).values())
+    (a, b), (c, d) = pairs[0], pairs[1]
+    game.move({"card": a})
+    game.move({"card": c})
+    assert game.last == {"card": c, "miss": [a, c]} and game.open == [a, c] and game.turns == 1
+    game.move({"card": a})           # the page turned them back: a can be picked again
+    assert game.open == [a]
+    game.move({"card": a})
+    assert game.last == {"repeat": True} and game.turns == 1
+    game.move({"card": b})
+    assert game.matched == {a, b} and game.open == [] and game.last["pair"] == [a, b]
+    for x, y in pairs[1:]:
+        game.turn(x)
+        game.turn(y)
+    assert game.status == "won" and game.turns == PAIRS + 1
+    assert "found all 12 pairs in 13 turns" in game.note()
+    with pytest.raises(games.GameError):
+        game.turn(c)
+
+
+def test_memory_page_sees_only_face_up_cards():
+    game = MemoryGame("easy", random.Random(3))
+    (a, _), (c, _) = list(_pairs(game).values())[:2]
+    game.turn(a)
+    game.turn(c)
+    page = game.for_page()
+    assert [i for i, card in enumerate(page["cards"]) if card] == [a, c]
+    game.give_up()
+    assert all(page_card for i, page_card in enumerate(game.for_page()["cards"]) if i != CENTER)
+    assert "closed the game before finishing, with 0 of 12 pairs found in 1 turn" in game.note()
+
+
+@pytest.mark.parametrize("card", [None, -1, CELLS, CENTER, "3", True, 2.0])
+def test_memory_bad_cards_are_refused(card):
+    with pytest.raises(games.GameError):
+        MemoryGame().move({"card": card})
+
+
+def test_memory_tool_and_its_level(s):
+    slot = games.Slot()
+    call = tools.run("memory_game", {"level": "normal"}, s, slot)
+    assert call.ok and call.input == {"level": "normal"} and call.game["kind"] == "memory_game"
+    assert not any(call.game["cards"])
+    assert tools.run("memory_game", {"level": "???"}, s, slot).game["level"] == "easy"
+    import dataclasses
+    off = dataclasses.replace(s, memory_game_enabled=False)
+    assert "memory_game" not in [t["name"] for t in tools.definitions(off)]
+
+
+# ------------------------------------------------------------ the game menu
+
+def test_menu_words_are_all_good_words(s):
+    from app.games.word_game import menu_words, _clean_word
+    words = menu_words(s.prompts_dir / "words.json")
+    assert set(words) == {"cs", "en"}
+    for language, entries in words.items():
+        assert len(entries) >= 200, language
+        for entry in entries:
+            _clean_word(entry["word"])
+            assert entry["hint"]
+
+
+def test_menu_starts_games_and_the_slot_remembers_it(s):
+    slot = games.Slot()
+    page = games.start_from_menu("word_game", {}, "en", s, slot)
+    assert page["kind"] == "word_game" and slot.menu
+    games.start_from_menu("memory_game", {"level": "normal"}, "cs", s, slot)
+    assert slot.game.level == "normal"
+    slot.end()
+    assert not slot.menu and slot.game is None
+    tools.run("memory_game", {"level": "easy"}, s, slot)
+    assert not slot.menu  # Claude's game ends with Claude's comment
+    import dataclasses
+    off = dataclasses.replace(s, word_game_enabled=False)
+    assert games.menu_games(off) == ["memory_game"]
+    with pytest.raises(games.GameError):
+        games.start_from_menu("word_game", {}, "cs", off, slot)

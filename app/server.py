@@ -55,6 +55,12 @@ class MoveRequest(BaseModel):
     move: dict = {}
 
 
+class GameStartRequest(BaseModel):
+    kind: str = ""
+    options: dict = {}
+    language: str = ""
+
+
 class GameEndRequest(BaseModel):
     speak: bool = False
     language: str = ""
@@ -160,6 +166,7 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             "default_reply": settings.default_reply,
             "voice_available": settings.stt_available,
             "speech_available": settings.tts_available,
+            "games": games.menu_games(settings),  # the page's game menu
         }
 
     @app.get("/api/sky")
@@ -180,6 +187,16 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         return _result_json(result)
 
     # Games in a window: moves are handled without Claude (see games/base.py).
+    # The game menu: the child starts a game without asking Claude.
+    @app.post("/api/game/start")
+    def api_game_start(body: GameStartRequest, request: Request, response: Response):
+        try:
+            game = assistant.game_start(session_id(request, response), body.kind, body.options,
+                                        body.language)
+        except games.GameError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return {"game": game}
+
     @app.post("/api/game/move")
     def api_game_move(body: MoveRequest, request: Request, response: Response):
         try:

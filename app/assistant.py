@@ -30,7 +30,12 @@ LINE_EMOTIONS = {
     "redirect": "silly",
     "fallback": "silly",
     "goodbye": "caring",
+    "game_won": "excited",
+    "game_lost": "caring",
+    "game_stopped": "happy",
 }
+# A game started from the menu ends with one of these lines instead of a Claude turn.
+MENU_GAME_LINES = {games.WON: "game_won", games.LOST: "game_lost"}
 
 
 @dataclass
@@ -514,15 +519,28 @@ class Assistant:
         """
         return self.sessions.game(sid).move(data)
 
+    def game_start(self, sid: str, kind: str, options, language: str | None = None) -> dict:
+        """The child picked a game in the menu: start it without Claude (no turn).
+        Returns what the page draws. Raises games.GameError."""
+        lang = language if language in self.lines else self.settings.language
+        return games.start_from_menu(kind, options, lang, self.settings, self.sessions.game(sid))
+
     def game_end(self, sid: str, *, speak: bool, language: str | None = None
                  ) -> TurnResult | None:
         """The game window closed: tell Claude how it went, so Bublina can comment.
+        A game from the menu gets a fixed line instead, so it never calls Claude.
 
         A game still going on counts as given up. None when there is no game.
         """
-        note = self.sessions.game(sid).end()
+        slot = self.sessions.game(sid)
+        game, menu = slot.game, slot.menu
+        note = slot.end()
         if note is None:
             return None
+        if menu:
+            lang = language if language in self.lines else self.settings.language
+            key = MENU_GAME_LINES.get(game.status, "game_stopped")
+            return self._finish_fixed(sid, "game", note, key, None, lang, speak, {})
         return self.handle_text(sid, note, speak=speak, input_mode="game",
                                 detected_language=language)
 
