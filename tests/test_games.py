@@ -193,3 +193,33 @@ def test_memory_tool_and_its_level(s):
     import dataclasses
     off = dataclasses.replace(s, memory_game_enabled=False)
     assert "memory_game" not in [t["name"] for t in tools.definitions(off)]
+
+
+# ------------------------------------------------------------ the game menu
+
+def test_menu_words_are_all_good_words(s):
+    from app.games.word_game import menu_words, _clean_word
+    words = menu_words(s.prompts_dir / "words.json")
+    assert set(words) == {"cs", "en"}
+    for language, entries in words.items():
+        assert len(entries) >= 200, language
+        for entry in entries:
+            _clean_word(entry["word"])
+            assert entry["hint"]
+
+
+def test_menu_starts_games_and_the_slot_remembers_it(s):
+    slot = games.Slot()
+    page = games.start_from_menu("word_game", {}, "en", s, slot)
+    assert page["kind"] == "word_game" and slot.menu
+    games.start_from_menu("memory_game", {"level": "normal"}, "cs", s, slot)
+    assert slot.game.level == "normal"
+    slot.end()
+    assert not slot.menu and slot.game is None
+    tools.run("memory_game", {"level": "easy"}, s, slot)
+    assert not slot.menu  # Claude's game ends with Claude's comment
+    import dataclasses
+    off = dataclasses.replace(s, word_game_enabled=False)
+    assert games.menu_games(off) == ["memory_game"]
+    with pytest.raises(games.GameError):
+        games.start_from_menu("word_game", {}, "cs", off, slot)

@@ -14,6 +14,9 @@ export const UI = {
                 daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
                 details: "Ukázat, jak Bublina nástroj zavolala" },
         // Games in a window (game.js), and each game's own texts.
+        // The game menu in the header: games started without asking Claude.
+        menu: { button: "Hry", title: "Vyber si hru", word_game: "Hádání slov", memory_easy: "Pexeso",
+                memory_normal: "Pexeso – těžší" },
         game: { stop: "Konec hry", done: "Hotovo", result: { won: "Hurá, máš to! 🎉", lost: "Tentokrát to nevyšlo…" } },
         wordGame: { won: "Uhodnuto! 🎉", hint: (h) => `Nápověda: ${h}`, wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}` },
         memoryGame: { sub: (n) => `Najdi ${n} dvojic bublinek`, won: "Všechny dvojice! 🎉", pairs: "Dvojice", turns: "Tahy",
@@ -30,6 +33,8 @@ export const UI = {
                 randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 details: "Show how Bublina called the tool" },
+        menu: { button: "Games", title: "Pick a game", word_game: "Word game", memory_easy: "Memory game",
+                memory_normal: "Memory game – harder" },
         game: { stop: "Stop the game", done: "Done", result: { won: "Hooray, you did it! 🎉", lost: "Not this time…" } },
         wordGame: { won: "You got it! 🎉", hint: (h) => `Hint: ${h}`, wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}` },
         memoryGame: { sub: (n) => `Find ${n} pairs of bubbles`, won: "All the pairs! 🎉", pairs: "Pairs", turns: "Turns",

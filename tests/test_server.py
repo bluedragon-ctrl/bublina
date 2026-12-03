@@ -509,3 +509,23 @@ def test_word_game_board_is_returned_and_the_game_belongs_to_the_session(client,
     client.post("/api/reset")
     client.post("/api/chat", json={"text": "B"})
     assert fake.games_seen[2] is not fake.games_seen[0]
+
+
+def test_menu_games_start_and_end_without_claude(client, fake):
+    assert set(client.get("/api/config").json()["games"]) == {"word_game", "memory_game"}
+    r = client.post("/api/game/start", json={"kind": "memory_game", "options": {"level": "normal"},
+                                             "language": "cs"})
+    assert r.status_code == 200 and r.json()["game"]["level"] == "normal"
+    assert not any(r.json()["game"]["cards"])
+    assert client.post("/api/game/move", json={"move": {"card": 0}}).status_code == 200
+    r = client.post("/api/game/end", json={"language": "cs"}).json()
+    assert r["reply"].startswith("Dobře, tak zase příště") and r["emotion"] == "happy"
+    entry = _log_entries(client)[-1]
+    assert entry["input_mode"] == "game" and not entry["counted"] and "memory game" in entry["child"]
+
+    r = client.post("/api/game/start", json={"kind": "word_game", "language": "en"}).json()
+    assert r["game"]["kind"] == "word_game" and "word" not in r["game"]
+    assert client.post("/api/game/start", json={"kind": "calculate"}).status_code == 400
+    assert client.post("/api/game/start", json={"kind": "memory_game", "options": {"x": "y" * 300}}
+                       ).status_code == 400
+    assert fake.think_calls == []  # Claude was never asked

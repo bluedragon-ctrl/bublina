@@ -4,13 +4,19 @@
     "goodbye": "Je čas na přestávku. Uvidíme se zítra!",
     "redirect": "Hmm, o tom si radši popovídej s někým dospělým. Co kdybychom si řekli něco o zvířátkách?",
     "fallback": "To nevím, jak říct. Pojďme si radši zahrát hádanku! Jaké zvíře má dlouhý krk?",
-    "not_heard": "Nic jsem neslyšela. Zkus to prosím ještě jednou!"
+    "not_heard": "Nic jsem neslyšela. Zkus to prosím ještě jednou!",
+    "game_won": "Hurá, to se ti povedlo! Zahrajeme si ještě?",
+    "game_lost": "Tentokrát to nevyšlo, ale příště to dáš! Zkusíme to znovu?",
+    "game_stopped": "Dobře, tak zase příště. Na co se chceš zeptat?"
   },
   "en": {
     "error": "Oops, my ears got tangled, try again!",
     "goodbye": "Time for a break, see you tomorrow!",
     "redirect": "Hmm, that's a good one to ask a grown-up. Shall we talk about animals instead?",
     "fallback": "I'm not sure how to say that. Let's play a riddle instead! Which animal has a very long neck?",
-    "not_heard": "I didn't hear anything. Please try again!"
+    "not_heard": "I didn't hear anything. Please try again!",
+    "game_won": "Hooray, you did it! Shall we play again?",
+    "game_lost": "Not this time, but you'll get it next time! Try again?",
+    "game_stopped": "Okay, maybe next time. What do you want to ask?"
   }
 }

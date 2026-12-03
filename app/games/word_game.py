@@ -10,7 +10,11 @@ can't be expected to tell them apart.
 """
 from __future__ import annotations
 
+import json
+import random
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 
 from ..config import Settings
 from .base import GIVEN_UP, LOST, PLAYING, WON, Game, GameError
@@ -44,6 +48,12 @@ def _clean_letter(letter) -> str:
     if len(letter) != 1 or not letter.isalpha():
         raise GameError("give exactly one letter")
     return letter
+
+
+@lru_cache(maxsize=4)
+def menu_words(path: Path) -> dict[str, list[dict]]:
+    """prompts/words.json: words and hints per language, for games started from the menu."""
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 class WordGame(Game):
@@ -92,6 +102,15 @@ class WordGame(Game):
     @classmethod
     def start(cls, tool_input: dict, settings: Settings) -> "WordGame":
         return cls(tool_input.get("word"), tool_input.get("hint"))
+
+    @classmethod
+    def from_menu(cls, options: dict, language: str, settings: Settings) -> "WordGame":
+        words = menu_words(settings.prompts_dir / "words.json")
+        choices = words.get(language) or words.get(settings.language) or words.get("cs") or []
+        if not choices:
+            raise GameError("no words for the menu")
+        pick = random.choice(choices)
+        return cls(pick["word"], pick.get("hint", ""))
 
     def shown_input(self) -> dict:
         return {"hint": self.hint, "letters": len(self.word)}

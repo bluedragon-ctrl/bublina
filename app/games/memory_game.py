@@ -91,6 +91,10 @@ class MemoryGame(Game):
     def start(cls, tool_input: dict, settings: Settings) -> "MemoryGame":
         return cls(tool_input.get("level"))
 
+    @classmethod
+    def from_menu(cls, options: dict, language: str, settings: Settings) -> "MemoryGame":
+        return cls(options.get("level"))
+
     def shown_input(self) -> dict:
         return {"level": self.level}
 

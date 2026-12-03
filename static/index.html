@@ -30,6 +30,10 @@
       <h1 id="title">Bublina</h1>
     </div>
     <div class="tools">
+      <button class="round-btn" id="games" hidden aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 7l-.6 1.4a2.5 2.5 0 0 1-4.2.6L15 15H9l-1.8 2a2.5 2.5 0 0 1-4.2-.6L2.4 15A5 5 0 0 1 7 8z"/><path d="M7.5 10.5v3M6 12h3"/><circle cx="15.5" cy="11" r=".6" fill="currentColor"/><circle cx="17.5" cy="13" r=".6" fill="currentColor"/></svg>
+        <span id="games-label">Hry</span>
+      </button>
       <button class="round-btn" id="new" title="Nový rozhovor">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v4h4"/></svg>
         <span id="new-label">Znovu</span>
@@ -39,6 +43,8 @@
       </button>
     </div>
   </header>
+
+  <div id="game-menu" role="menu"></div>
 
   <div id="settings" role="dialog" aria-label="Settings">
     <fieldset>

@@ -2,7 +2,8 @@
 import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
 import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
-import { openGame } from "./game.js";
+import { openGame, isGameOpen } from "./game.js";
+import { bubbleSvg } from "./games/memory_game.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
 import { playTune, stopMusic, unlockMusic, preloadMusic } from "./music.js";
 import { playSounds, stopSounds, prepareSounds } from "./sounds.js";
@@ -61,9 +62,14 @@ document.querySelectorAll('#settings input').forEach((el) => el.addEventListener
   applyMode();
   if (el.name === "sky") setSkyMode(mode.sky);
 }));
-$("gear").addEventListener("click", (e) => { e.stopPropagation(); $("settings").classList.toggle("open"); });
+$("gear").addEventListener("click", (e) => {
+  e.stopPropagation();
+  showGameMenu(false);
+  $("settings").classList.toggle("open");
+});
 document.addEventListener("click", (e) => {
   if (!$("settings").contains(e.target)) $("settings").classList.remove("open");
+  if (!$("game-menu").contains(e.target)) showGameMenu(false);
 });
 
 // ---------------------------------------------------------------- audio out
@@ -359,6 +365,70 @@ function greet() {
   addBubble("bot", t.greeting[timeOfDay()] || t.greeting.day, "greeting");
 }
 
+// ---------------------------------------------------------------- game menu
+// The child picks a game here and it starts at once, without asking Claude (no
+// turn, nothing spent). When the window closes, Bublina says a fixed line.
+const LETTER_ICON = '<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="6" y="5" width="28" height="30" rx="5" fill="#fff" ' +
+  'stroke="#a8790f" stroke-width="2.5"/><text x="20" y="28" text-anchor="middle" font-size="21" font-weight="700" ' +
+  'fill="#2b2350" font-family="sans-serif">A</text></svg>';
+const GAME_MENU = [
+  { kind: "word_game", label: "word_game", icon: () => LETTER_ICON },
+  { kind: "memory_game", label: "memory_easy", options: { level: "easy" }, icon: () => bubbleSvg("#93c5fd", "happy") },
+  { kind: "memory_game", label: "memory_normal", options: { level: "normal" },
+    icon: () => bubbleSvg("#c084fc", "cool") + bubbleSvg("#c084fc", "wink") },
+];
+
+function showGameMenu(open) {
+  const menu = $("game-menu");
+  if (open && window.innerWidth > 520) {  // under its button (on a phone: full width, see base.css)
+    menu.style.right = `${Math.max(window.innerWidth - $("games").getBoundingClientRect().right, 8)}px`;
+  } else menu.style.right = "";
+  menu.classList.toggle("open", open);
+  $("games").setAttribute("aria-expanded", String(open));
+}
+
+function buildGameMenu() {
+  const items = GAME_MENU.filter((g) => (config.games || []).includes(g.kind));
+  $("games").hidden = !items.length;
+  const menu = $("game-menu");
+  menu.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "gm-title";
+  title.textContent = t.menu.title;
+  menu.append(title);
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    btn.innerHTML = `<span class="gm-icon">${item.icon()}</span><span></span>`;
+    btn.lastChild.textContent = t.menu[item.label];
+    btn.addEventListener("click", () => startMenuGame(item));
+    menu.append(btn);
+  }
+}
+
+async function startMenuGame(item) {
+  showGameMenu(false);
+  if (busy() || isGameOpen()) return;
+  stopSpeaking();
+  unlockAudio();
+  const lang = t.lang;
+  try {
+    const res = await fetch("/api/game/start", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: item.kind, options: item.options || {}, language: lang }),
+    });
+    const data = await res.json();
+    if (res.ok && data.game) openGame(data.game, t, { onEnd: () => endGame(lang) });
+  } catch (e) { console.error(e); }
+}
+
+$("games").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("settings").classList.remove("open");
+  showGameMenu(!$("game-menu").classList.contains("open"));
+});
+
 // ---------------------------------------------------------------- new conversation
 $("new").addEventListener("click", async () => {
   stopSpeaking();
@@ -377,6 +447,10 @@ function applyLanguage(lang) {
   document.documentElement.lang = lang;
   $("new-label").textContent = t.newConv;
   $("new").title = t.newConvTitle;
+  $("games-label").textContent = t.menu.button;
+  $("games").title = t.menu.title;
+  $("games").setAttribute("aria-label", t.menu.button);
+  buildGameMenu();
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
   $("send").textContent = t.send;
