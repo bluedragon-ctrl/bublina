@@ -40,3 +40,16 @@ def test_weather_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("WEATHER_LONGITUDE", "nonsense")
     s = Settings.from_env(tmp_path / "missing.env")
     assert s.weather_latitude is None and s.weather_longitude is None
+
+
+def test_encyclopedia_settings(monkeypatch, tmp_path):
+    monkeypatch.delenv("ENCYCLOPEDIA", raising=False)
+    monkeypatch.delenv("WIKIPEDIA_USER_AGENT", raising=False)
+    s = Settings.from_env(tmp_path / "missing.env")
+    assert s.encyclopedia_enabled is True
+    assert s.wikipedia_user_agent.startswith("Bublina/")
+    monkeypatch.setenv("ENCYCLOPEDIA", "false")
+    monkeypatch.setenv("WIKIPEDIA_USER_AGENT", " MyBot/2.0 (me@example.com) ")
+    s = Settings.from_env(tmp_path / "missing.env")
+    assert s.encyclopedia_enabled is False
+    assert s.wikipedia_user_agent == "MyBot/2.0 (me@example.com)"
