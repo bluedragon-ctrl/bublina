@@ -371,11 +371,16 @@ function greet() {
 const LETTER_ICON = '<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="6" y="5" width="28" height="30" rx="5" fill="#fff" ' +
   'stroke="#a8790f" stroke-width="2.5"/><text x="20" y="28" text-anchor="middle" font-size="21" font-weight="700" ' +
   'fill="#2b2350" font-family="sans-serif">A</text></svg>';
+const PONG_ICON = '<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="9" y="4" width="22" height="6" rx="3" fill="#ff8fb8"/>' +
+  '<circle cx="23" cy="20" r="6" fill="#bfdbfe" stroke="#fff" stroke-width="2"/>' +
+  '<rect x="9" y="30" width="22" height="6" rx="3" fill="#60a5fa"/></svg>';
 const GAME_MENU = [
   { kind: "word_game", label: "word_game", icon: () => LETTER_ICON },
   { kind: "memory_game", label: "memory_easy", options: { level: "easy" }, icon: () => bubbleSvg("#93c5fd", "happy") },
   { kind: "memory_game", label: "memory_normal", options: { level: "normal" },
     icon: () => bubbleSvg("#c084fc", "cool") + bubbleSvg("#c084fc", "wink") },
+  { kind: "pong", label: "pong_easy", options: { level: "easy" }, icon: () => PONG_ICON },
+  { kind: "pong", label: "pong_normal", options: { level: "normal" }, icon: () => PONG_ICON + PONG_ICON },
 ];
 
 function showGameMenu(open) {

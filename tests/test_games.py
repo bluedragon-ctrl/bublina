@@ -6,6 +6,7 @@ import pytest
 from app import games, tools
 from app.config import PROMPTS_DIR, Settings
 from app.games.memory_game import CELLS, CENTER, PAIRS, MemoryGame
+from app.games.pong import GOAL, LIVES, PongGame
 from app.games.word_game import BUBBLES, WordGame
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -195,6 +196,53 @@ def test_memory_tool_and_its_level(s):
     assert "memory_game" not in [t["name"] for t in tools.definitions(off)]
 
 
+# ------------------------------------------------------------ pong
+
+def test_pong_points_win_and_lose():
+    game = PongGame("normal")
+    assert game.for_page()["lives"] == LIVES == 3 and game.for_page()["goal"] == GOAL
+    for n in range(1, GOAL):
+        game.move({"score": n, "missed": 0, "hits": n})
+    assert game.status == games.PLAYING
+    game.move({"score": GOAL, "missed": 0, "hits": GOAL + 2})
+    assert game.status == games.WON and "beat you 5 : 0" in game.result()
+    with pytest.raises(games.GameError):
+        game.move({"score": GOAL})
+
+    game = PongGame("easy")
+    game.move({"missed": 1})
+    game.move({"missed": 3, "hits": 4})  # a dropped move: totals catch up
+    assert game.status == games.LOST and game.for_page()["lives"] == 0
+    assert "lost all 3 bubbles" in game.result()
+
+
+@pytest.mark.parametrize("move", [{"score": -1}, {"score": GOAL + 1}, {"missed": LIVES + 1},
+                                  {"hits": "9"}, {"score": True}, {"score": 1.5}])
+def test_pong_bad_moves_are_refused(move):
+    game = PongGame()
+    game.move({"score": 1, "missed": 1, "hits": 2})
+    with pytest.raises(games.GameError):
+        game.move(move)
+    with pytest.raises(games.GameError):
+        game.move({"score": 0})  # totals never go down
+    assert (game.score, game.missed, game.hits) == (1, 1, 2)
+
+
+def test_pong_tool_menu_and_stopping(s):
+    slot = games.Slot()
+    call = tools.run("pong", {"level": "normal"}, s, slot)
+    assert call.ok and call.input == {"level": "normal"} and call.game["kind"] == "pong"
+    assert tools.run("pong", {"level": "???"}, s, slot).game["level"] == "easy"
+    assert games.start_from_menu("pong", {"level": "normal"}, "cs", s, slot)["level"] == "normal"
+    slot.move({"score": 2, "missed": 1, "hits": 7})
+    note = slot.end()
+    assert "stopped the game at 2 : 1" in note and "7 times" in note
+    import dataclasses
+    off = dataclasses.replace(s, pong_enabled=False)
+    assert "pong" not in [t["name"] for t in tools.definitions(off)]
+    assert "pong" not in games.menu_games(off)
+
+
 # ------------------------------------------------------------ the game menu
 
 def test_menu_words_are_all_good_words(s):
@@ -220,6 +268,6 @@ def test_menu_starts_games_and_the_slot_remembers_it(s):
     assert not slot.menu  # Claude's game ends with Claude's comment
     import dataclasses
     off = dataclasses.replace(s, word_game_enabled=False)
-    assert games.menu_games(off) == ["memory_game"]
+    assert games.menu_games(off) == ["memory_game", "pong"]
     with pytest.raises(games.GameError):
         games.start_from_menu("word_game", {}, "cs", off, slot)

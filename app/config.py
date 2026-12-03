@@ -82,6 +82,8 @@ class Settings:
     word_game_enabled: bool = True
     # The memory game (pexeso, 5×5 bubble cards); the page shows the cards.
     memory_game_enabled: bool = True
+    # Pong against Bublina (3 bubbles as lives); the page plays the rallies.
+    pong_enabled: bool = True
 
     parent_pin: str = ""
     log_retention_days: int = 0
@@ -144,6 +146,7 @@ class Settings:
             sounds_enabled=_bool(e("SOUNDS"), True),
             word_game_enabled=_bool(e("WORD_GAME"), True),
             memory_game_enabled=_bool(e("MEMORY_GAME"), True),
+            pong_enabled=_bool(e("PONG"), True),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             api_trace_turns=_int(e("API_TRACE_TURNS"), 20),

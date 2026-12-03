@@ -269,7 +269,7 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
     first, second = client.requests
     # no weather configured
     assert [t["name"] for t in first["tools"]] == [
-        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     assert "tool_choice" not in first
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
@@ -308,7 +308,7 @@ def test_think_offers_weather_when_configured(s):
     reply = pipeline.think_full([], "x", settings=s2, client=client)
     assert reply.tools == []
     assert [t["name"] for t in client.kwargs["tools"]] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
 
 
 def test_system_prompt_ends_with_date_line(s):
