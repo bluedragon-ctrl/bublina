@@ -4,8 +4,7 @@
 //
 // This file is the window every game shares (title, result, Stop/Done button,
 // keyboard). Each game's own part is a module in games/<kind>.js with:
-//   subtitle(state, t)          a line under the title and on the card (optional)
-//   card(box, state, t)         the small view on the tool card in the chat
+//   subtitle(state, t)          a line under the title, also on the chat's tool card (optional)
 //   mount(body, state, t, move) builds the window's content; move(data) sends a move
 //   update(body, state, t)      redraws after every move
 //   key(e, state, move)         a key on a real keyboard; return true if used (optional)

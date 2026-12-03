@@ -136,7 +136,7 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Adding a game:**
     1. `app/games/<kind>.py`: a subclass of `Game` (`app/games/base.py` explains each method). `tool()` is the description and input Claude sees, `start()` builds the game from Claude's input, `move()` handles one move from the page, `state()` is what the page draws (no secrets while playing), and `result()` tells Claude how it went. Set `status` to `won`, `lost` or `done` when it's over.
     2. Add the class to `GAMES` in `app/games/__init__.py`, and a setting to turn it off if you like (`enabled()`).
-    3. `static/js/games/<kind>.js`: `card()` draws it on the tool card, `mount()` and `update()` draw the window and send moves, `key()` handles a real keyboard (`static/js/game.js` explains each). Import it in `game.js`, and add its title to `tool` and its texts in `i18n.js`.
+    3. `static/js/games/<kind>.js`: `subtitle()` is a short line for the window and the tool card, `mount()` and `update()` draw the window and send moves, `key()` handles a real keyboard (`static/js/game.js` explains each). Import it in `game.js`, and add its title to `tool` and its texts in `i18n.js`.
     4. A test checks that every game has its tool and its page part.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.

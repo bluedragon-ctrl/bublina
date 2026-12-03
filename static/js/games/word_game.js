@@ -9,7 +9,7 @@ const POPPED_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#c4a9
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const base = (ch) => ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 
-// The board, the bubbles and the wrong letters (on the card and in the window).
+// The board, the bubbles and the wrong letters.
 function drawBoard(box, game, t) {
   const view = document.createElement("div");
   view.className = `word-game ${game.status}`;
@@ -49,13 +49,10 @@ function drawBoard(box, game, t) {
 }
 
 export default {
-  // The line under the window's title and on the card.
+  // The line under the window's title, also shown on the tool card in the chat.
   subtitle: (game, t) => (game.hint ? t.wordGame.hint(game.hint) : ""),
 
   result: (game, t) => (game.status === "won" ? t.wordGame.won : ""),
-
-  // The small view on the tool card in the chat (follows the window).
-  card(box, game, t) { drawBoard(box, game, t); },
 
   // Builds the window's content. move(data) sends a move to the server.
   mount(body, game, t, move) {

@@ -49,7 +49,6 @@ export function removeBubble(bubble) {
 
 export function clearChat() {
   chat.innerHTML = "";
-  gameBox = null;
 }
 
 // Everything from the latest question on stays bright (question, tool cards, answer).
@@ -198,13 +197,6 @@ function addSounds(card, sound, t, lang, player) {
   return play;
 }
 
-// A game's card shows the game too, and follows the game window.
-let gameBox = null;
-export function updateGameCard(state, t) {
-  const game = gameModule(state);
-  if (gameBox && game) game.card(gameBox, state, t);
-}
-
 // Returns a function that plays the card's tune or sounds, if it has any.
 export function addToolCard(call, t, assistantName, { lang = "cs", player = null } = {}) {
   const row = document.createElement("div");
@@ -261,11 +253,6 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   let play = null;
   if (call.ok !== false && info.music && player) play = addMusic(card, info.music, t, lang, player);
   if (call.ok !== false && info.sound && player) play = addSounds(card, info.sound, t, lang, player);
-  if (call.ok !== false && info.game) {
-    gameBox = document.createElement("div");
-    gameModule(info.game).card(gameBox, info.game, t);
-    card.append(gameBox);
-  }
   if (text.textContent) card.append(text);
   card.append(code);
   row.append(card);
