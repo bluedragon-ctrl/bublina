@@ -441,3 +441,28 @@ def test_drawn_picture_is_returned_and_logged(client, fake):
     assert r["tools"] == [{"name": "draw_picture", "input": {"title": "kolečko"},
                            "result": "shown", "ok": True, "picture": svg}]
     assert _log_entries(client)[0]["tools"][0]["picture"] == svg
+
+
+def test_tune_is_returned_and_logged(client, fake):
+    from app.tools import ToolCall
+    tune = {"title": "Rolničky", "tempo": 120, "notes": [[64, 1.0], [None, 0.5]]}
+    fake.reply = "[happy] Cinky linky!"
+    fake.tools = [ToolCall("play_music", {"title": "Rolničky", "song": "jingle-bells"},
+                           "playing", True, 1, music=tune)]
+    r = client.post("/api/chat", json={"text": "Zahraj Rolničky"}).json()
+    assert r["tools"] == [{"name": "play_music",
+                           "input": {"title": "Rolničky", "song": "jingle-bells"},
+                           "result": "playing", "ok": True, "music": tune}]
+    assert _log_entries(client)[0]["tools"][0]["music"] == tune
+
+
+def test_sounds_are_returned_and_logged(client, fake):
+    from app.tools import ToolCall
+    sound = {"guess": False, "sounds": [{"id": "cow", "emoji": "🐄", "cs": "kráva",
+                                         "en": "cow", "url": None}]}
+    fake.reply = "[happy] Poslouchej!"
+    fake.tools = [ToolCall("play_sound", {"sounds": ["cow"]}, "playing", True, 1, sound=sound)]
+    r = client.post("/api/chat", json={"text": "Jak dělá kráva?"}).json()
+    assert r["tools"] == [{"name": "play_sound", "input": {"sounds": ["cow"]},
+                           "result": "playing", "ok": True, "sound": sound}]
+    assert _log_entries(client)[0]["tools"][0]["sound"] == sound

@@ -3,6 +3,8 @@ import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
 import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
+import { playTune, stopMusic, unlockMusic, preloadMusic } from "./music.js";
+import { playSounds, stopSounds, prepareSounds } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
 const body = document.body, talk = $("talk"), player = $("player");
@@ -69,6 +71,7 @@ document.addEventListener("click", (e) => {
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 let unlocked = false;
 function unlockAudio() {
+  unlockMusic();
   setupLipSync(player);
   resumeLipSync();
   if (unlocked) return;
@@ -79,7 +82,9 @@ function unlockAudio() {
 function stopSpeaking() {
   player.pause();
   player.removeAttribute("src");
-  if (state === "speaking") setState("idle");
+  stopMusic();
+  stopSounds();
+  if (state === "speaking" || state === "playing") setState("idle");
 }
 // Every answer's audio is kept as a blob: URL so its replay button works;
 // they are released on "new conversation".
@@ -104,6 +109,24 @@ function playUrl(url) {
     player.play().then(startLipSync).catch(() => resolve());
   }).then(() => { if (state === "speaking") setState("idle"); });
 }
+// Tunes from the music tool and sound effects from the sound tool: played after
+// the spoken answer, and again from the play button on their tool card.
+// start() plays and resolves when done; reset() puts the card's button back
+// when nothing could be played.
+const media = {
+  async play(start, reset) {
+    if (busy()) { reset(); return; }
+    stopSpeaking();
+    unlockAudio();
+    setState("playing");
+    await start();
+    if (state === "playing") setState("idle");
+  },
+  playTune: (tune, onNote) => media.play(() => playTune(tune, onNote), () => onNote(-1)),
+  playSounds: (list, onSound) => media.play(() => playSounds(list, onSound), () => onSound(-1)),
+  stop: () => stopSpeaking(),
+};
+
 // The newest answer's replay, for the R key.
 let replayLast = null;
 const busy = () => state === "thinking" || state === "listening";
@@ -156,8 +179,13 @@ async function handleResponse(res, pendingBubble) {
     if (data.transcript) { pendingBubble.textContent = data.transcript; pendingBubble.classList.remove("pending"); }
     else removeBubble(pendingBubble);
   }
-  for (const call of Array.isArray(data.tools) ? data.tools : []) {
-    addToolCard(call, t, assistantName());
+  const calls = Array.isArray(data.tools) ? data.tools : [];
+  if (calls.some((c) => c.music)) preloadMusic();  // loads while Bublina speaks
+  for (const c of calls) if (c.sound) prepareSounds(c.sound.sounds);
+  const toPlay = [];  // tunes and sounds, played after the answer in order
+  for (const call of calls) {
+    const play = addToolCard(call, t, assistantName(), { lang: data.language || t.lang, player: media });
+    if (play) toPlay.push(play);
     await sleep(TOOL_PAUSE_MS);
   }
   const botBubble = addBubble("bot", data.reply || t.oops, data.filtered === "error" ? "oops" : "");
@@ -169,6 +197,10 @@ async function handleResponse(res, pendingBubble) {
   } else {
     if (data.reply_id) readAloudButton(botBubble, data.reply_id);
     setState("idle");
+  }
+  for (const play of toPlay) {
+    if (state !== "idle") break;  // the child started something else
+    await play();
   }
 }
 

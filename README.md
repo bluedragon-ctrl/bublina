@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing
+                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -73,6 +73,8 @@ Open <http://localhost:8000>.
 | `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | – | The town's coordinates. Leave them empty to turn the weather tool off. |
 | `ENCYCLOPEDIA` | `true` | Offer the Wikipedia tool (`false` turns it off). |
 | `DRAWING` | `true` | Offer the drawing tool. Set `false` on a device without a screen. |
+| `MUSIC` | `true` | Offer the music tool (tunes on a piano in the browser). |
+| `SOUNDS` | `true` | Offer the sound tool (animal, weather and other sound effects in the browser). |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -120,6 +122,14 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Security:** Claude's SVG is never shown as it is. `clean_svg` parses it and builds a new SVG from allowed shapes (`circle ellipse rect line polyline polygon path g`) and attributes (numbers, colours, simple `transform`) only. Scripts, links, styles, text, images and `<!DOCTYPE>` are removed or rejected. The page shows the result as an `<img>`, where an SVG cannot run anything anyway. The limits are 4,000 characters and 40 shapes.
   - While the drawing tool is offered, the reply budget grows by 1,200 tokens so a picture fits. The spoken text is then capped in code instead. A picture that is cut off anyway is not shown, and Bublina says it didn't work out.
   - Bublina can't see her earlier pictures, so "make it blue" means a new drawing. Pictures are logged, and the parent page shows them.
+- **Music** (`play_music`): Bublina plays a tune on a piano when the child asks for music, a song or a "guess the song" game. The tune plays in the browser right after the spoken reply; the tool card shows the notes (Czech names c¹ d¹ … h¹ c², as children learn them on the recorder) and they light up as they play. The card's button plays the tune again or stops it.
+  - **Known songs** come from a songbook, `app/songs.json`: 14 public-domain tunes such as *Bratře Kubo*, *Rolničky*, *Tichá noc*, *Óda na radost* and *Happy Birthday*. Claude only picks a song's id, so the melody is always right. For any other existing song Bublina says she doesn't know it. To add a song, add an entry with notes in the format below; the tests check that every song can be played.
+  - **New tunes:** Claude writes notes as text in the tool's input, in the same call: one note per word, e.g. `C4/4 E4 G4/2 R/4 A4/8.` (letter with octave, `#`/`b`, `R` for a rest, `/1 /2 /4 /8 /16` for the length, a dot for half as long again; a note without a length keeps the previous one). `app/music.py` checks the tune: at most 64 notes and 40 seconds, tempo 50–200. A tune is moved by whole octaves to fit C4–B5. A tune costs about 50–200 output tokens. While the music tool is offered (without drawing), the reply budget grows by 400 tokens.
+  - **Sound:** the Splendid Grand Piano samples (16 Ogg files, 1.4 MB, public domain) played by [smplr](https://github.com/danigb/smplr) (MIT). Both are served from `static/` (taken from the Piano project), so nothing is loaded from other sites. The samples load when the first tune arrives. Where Ogg doesn't play (older Safari on iPhone and iPad) or the samples fail to load, a simple built-in synth plays instead.
+- **Sounds** (`play_sound`): Bublina plays sound effects when the child asks how an animal or a thing sounds, plays "guess the sound", or now and then in a story. Claude picks 1–4 sounds from a fixed catalogue, `app/sounds.json`: 51 sounds of farm and wild animals, weather, vehicles, things at home (doorbell, clock, phone…) and fun sounds (applause, fanfare, boing, sneeze…). They play one after another right after the spoken reply. The tool card shows each sound's emoji and name, lit while it plays; in a guessing game it shows ❓ until the child taps it. The input is a few ids, so the tool costs almost nothing and needs no bigger reply budget.
+  - **How they sound:** every sound has a recipe in `static/js/sounds.js` that makes it in the browser from oscillators, filters and noise. Nothing is downloaded, but the animals sound cartoon-like. A recording in `static/sounds/<id>.mp3` (or `.ogg`, `.wav`) is played instead when it exists.
+  - **Recordings:** `python scripts/make_sounds.py` makes the missing ones with ElevenLabs sound effects from each sound's description, using `ELEVENLABS_API_KEY` (it spends ElevenLabs credits; `--dry-run` lists what it would make; `python scripts/make_sounds.py cow` makes one again). Or add your own recordings (your own, CC0 or public domain) and note their source in `static/sounds/README.md`.
+  - **Adding a sound:** add an entry to `app/sounds.json` and a recipe in `static/js/sounds.js`; a test checks that every sound has one.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
 
@@ -179,7 +189,9 @@ The tests fake every external API, so they run offline and cost nothing.
 
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
-app/tools.py      the calculator, the weather and the date line for the prompt
+app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds) and the date line
+app/music.py      the music tool's note format and songbook (songs.json)
+app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
 app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter
@@ -190,7 +202,9 @@ app/under_the_hood.py  the /parent/api page that shows them, with explanations
 app/config.py     settings from .env
 static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
-static/js/        main.js (talk, audio, recording), chat.js, face.js, sky.js, i18n.js (texts): plain ES modules, no build step
+static/js/        main.js (talk, audio, recording), chat.js, face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
+static/piano/     piano samples; static/sounds/: sound effect recordings (optional)
+scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs
 prompts/          system prompt, memory-notes prompt, blocklist, fixed lines
 ```
 

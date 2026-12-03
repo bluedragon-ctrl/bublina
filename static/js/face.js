@@ -1,5 +1,5 @@
 // Bublina's face. Two layers:
-//  - the talk state (idle/listening/thinking/speaking) from main.js drives motion,
+//  - the talk state (idle/listening/thinking/speaking/playing) from main.js drives motion,
 //  - the emotion from Claude's reply drives eyes, brows, cheeks and head tilt.
 // The emotion stays while speaking and for a few seconds afterwards, then the
 // face relaxes back to neutral.
@@ -15,7 +15,8 @@ let talkState = "idle";
 
 function updateMouth() {
   face.dataset.mouth = talkState === "speaking" ? "open" : talkState === "listening" ? "o"
-                     : talkState === "thinking" ? "flat" : MOUTHS[emotion] || "soft";
+                     : talkState === "thinking" ? "flat" : talkState === "playing" ? "grin"
+                     : MOUTHS[emotion] || "soft";
 }
 
 function holdEmotion() {

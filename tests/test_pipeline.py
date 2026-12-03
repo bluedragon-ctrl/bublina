@@ -269,7 +269,7 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
     first, second = client.requests
     # no weather configured
     assert [t["name"] for t in first["tools"]] == [
-        "calculate", "lookup_encyclopedia", "draw_picture"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
     assert "tool_choice" not in first
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
@@ -308,7 +308,7 @@ def test_think_offers_weather_when_configured(s):
     reply = pipeline.think_full([], "x", settings=s2, client=client)
     assert reply.tools == []
     assert [t["name"] for t in client.kwargs["tools"]] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
 
 
 def test_system_prompt_ends_with_date_line(s):
@@ -395,9 +395,59 @@ def test_long_text_is_capped_when_budget_was_raised(s):
     assert reply.text.endswith(".")
 
 
+def test_think_plays_a_tune(s):
+    client = ScriptedClient(
+        _msg(_tool_use("play_music", {"title": "Rolničky", "song": "jingle-bells"}),
+             stop="tool_use"),
+        _msg(_text("[happy] Cinky linky!")),
+    )
+    reply = pipeline.think_full([], "Zahraj Rolničky", settings=s, client=client)
+    [call] = reply.tools
+    assert call.ok and call.music["tempo"] == 120 and call.music["notes"]
+
+
+def test_music_alone_raises_the_budget_less(s):
+    import dataclasses
+    only_music = dataclasses.replace(s, drawing_enabled=False)
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "x", settings=only_music, client=client)
+    assert client.kwargs["max_tokens"] == 300 + pipeline.MUSIC_EXTRA_TOKENS
+
+
+def test_cut_off_tune_is_not_played_and_claude_explains(s):
+    client = ScriptedClient(
+        _msg(_tool_use("play_music", {"title": "písnička"}), stop="max_tokens"),
+        _msg(_text("[caring] Písnička se mi nepovedla.")),
+    )
+    reply = pipeline.think_full([], "Zahraj něco", settings=s, client=client)
+    [call] = reply.tools
+    assert (call.name, call.ok, call.music) == ("play_music", False, None)
+    assert client.requests[1]["messages"][-1] == {"role": "system",
+                                                  "content": pipeline.TUNE_CUT_OFF_NOTE}
+
+
+def test_cut_off_sound_gets_its_own_note(s):
+    client = ScriptedClient(
+        _msg(_tool_use("play_sound", {"sounds": ["cow"]}), stop="max_tokens"),
+        _msg(_text("[caring] Zvuk se nepovedl.")),
+    )
+    reply = pipeline.think_full([], "Jak dělá kráva?", settings=s, client=client)
+    assert [(c.name, c.ok) for c in reply.tools] == [("play_sound", False)]
+    assert client.requests[1]["messages"][-1]["content"] == pipeline.SOUND_CUT_OFF_NOTE
+
+
+def test_sounds_alone_do_not_raise_the_budget(s):
+    import dataclasses
+    only_sounds = dataclasses.replace(s, drawing_enabled=False, music_enabled=False)
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "x", settings=only_sounds, client=client)
+    assert "play_sound" in [t["name"] for t in client.kwargs["tools"]]
+    assert client.kwargs["max_tokens"] == 300
+
+
 def test_drawing_can_be_turned_off(s):
     import dataclasses
-    off = dataclasses.replace(s, drawing_enabled=False)
+    off = dataclasses.replace(s, drawing_enabled=False, music_enabled=False)
     client = FakeClient(_msg(_text("[happy] Ahoj!")))
     pipeline.think_full([], "x", settings=off, client=client)
     assert "draw_picture" not in [t["name"] for t in client.kwargs["tools"]]

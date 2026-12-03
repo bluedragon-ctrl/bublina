@@ -1,5 +1,6 @@
 """Tools Claude can call: a calculator (with random numbers), the weather,
-an encyclopedia (Wikipedia) and a drawing board for simple pictures.
+an encyclopedia (Wikipedia), a drawing board for simple pictures, a piano
+for tunes (see music.py) and sound effects (see sounds.py).
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -24,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import music, sounds
 from .config import Settings
 from .safety import Blocklist
 
@@ -61,11 +63,14 @@ class ToolCall:
     ok: bool = True
     ms: int = 0
     picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
+    music: dict | None = None    # play_music only: {title, tempo, notes} for the page's piano
+    sound: dict | None = None    # play_sound only: {guess, sounds: [...]} for the page to play
 
     def as_dict(self) -> dict:
         data = asdict(self)
-        if data["picture"] is None:
-            del data["picture"]
+        for key in ("picture", "music", "sound"):
+            if data[key] is None:
+                del data[key]
         return data
 
 
@@ -734,7 +739,108 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["title", "svg"],
             },
         })
+    if settings.music_enabled:
+        songs = "; ".join(f"{song.id} = {song.title_cs} / {song.title_en}"
+                          for song in music.songbook().values())
+        tools.append({
+            "name": "play_music",
+            "description": (
+                "Plays a tune on the piano on the child's screen. Use it when the child asks you "
+                "to play, sing or make music, or in a game where the child guesses the song. "
+                f"For a known song, give its id; these are all the songs you know: {songs}. "
+                "Never write down a known song from memory: if the child names an existing song "
+                "that isn't in this list, say you don't know how it goes. If the child wants a "
+                "song about something (a cat, dinosaurs) or a kind of tune (happy, sad, sleepy, "
+                "a march, rain), make up a new one. To make up a new tune, write notes: one note "
+                "per word, a letter C D E F G A B with an octave (C4 is middle C), # or b for "
+                "sharp or flat, R for a rest, then the length /1 whole, /2 half, /4 quarter, "
+                "/8 eighth, /16 sixteenth, with a dot for half as long again (G4/4.). A note "
+                "without a length keeps the previous one. Keep new tunes short and singable: "
+                "8 to 32 notes between C4 and B5, mostly small steps, repeat a short idea. "
+                "Happy tunes: C major, end on C, faster (tempo 120 to 140). Sad or sleepy "
+                "tunes: slower (60 to 90); sad ones in A minor, ending on A. Example: "
+                "'C4/4 E4 G4 E4 F4 A4 G4/2 E4/4 D4 C4/2'."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string",
+                              "description": "The tune's name in two or three words, in the "
+                                             "child's language. In a guessing game, write \"?\" "
+                                             "so the answer stays secret."},
+                    "song": {"type": "string", "enum": list(music.songbook()),
+                             "description": "A known song's id. Leave out for a new tune."},
+                    "notes": {"type": "string",
+                              "description": "A new tune's notes. Leave out for a known song."},
+                    "tempo": {"type": "integer",
+                              "description": f"Quarter notes per minute for a new tune, "
+                                             f"{music.MIN_TEMPO} to {music.MAX_TEMPO}."},
+                },
+                "required": ["title"],
+            },
+        })
+    if settings.sounds_enabled:
+        names = "; ".join(f"{s.id} = {s.cs} / {s.en}" for s in sounds.catalogue().values())
+        tools.append({
+            "name": "play_sound",
+            "description": (
+                "Plays sound effects on the child's device, one after another. Use it when the "
+                "child asks how an animal or a thing sounds, wants to hear a sound, in a game "
+                "where the child guesses the sound, or now and then to bring a story to life "
+                "(the sound plays after you finish speaking). These are all the sounds there "
+                f"are: {names}. If the child asks for a sound that isn't in this list, say you "
+                "don't have it and offer a similar one."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sounds": {"type": "array", "minItems": 1, "maxItems": sounds.MAX_SOUNDS,
+                               "items": {"type": "string", "enum": list(sounds.catalogue())},
+                               "description": f"1 to {sounds.MAX_SOUNDS} sounds, played in order."},
+                    "guess": {"type": "boolean",
+                              "description": "True in a guessing game, so the screen doesn't "
+                                             "show what the sound is."},
+                },
+                "required": ["sounds"],
+            },
+        })
     return tools
+
+
+def play_music(tool_input: dict) -> tuple[dict, dict, str]:
+    """(input for logs and cards, tune for the page, result for Claude)."""
+    title = " ".join(str(tool_input.get("title", "")).split())[:MAX_TITLE_CHARS]
+    song_id, notes = tool_input.get("song"), tool_input.get("notes")
+    try:
+        parsed, tempo, song = music.tune(song_id, notes, tool_input.get("tempo"))
+    except music.MusicError as exc:
+        raise ToolError(str(exc)) from None
+    shown = {"title": title}
+    if song:
+        shown["song"] = song.id
+    else:
+        shown["notes"] = " ".join(str(notes).split())
+        shown["tempo"] = tempo
+    length = round(music.seconds(parsed, tempo))
+    return (shown, {"title": title, "tempo": tempo, "notes": parsed},
+            f"The tune is playing for the child now (about {length} seconds).")
+
+
+def play_sound(tool_input: dict) -> tuple[dict, dict, str]:
+    """(input for logs and cards, sounds for the page, result for Claude)."""
+    try:
+        picked = sounds.pick(tool_input.get("sounds"))
+    except sounds.SoundError as exc:
+        raise ToolError(str(exc)) from None
+    guess = tool_input.get("guess") is True
+    shown = {"sounds": [s.id for s in picked]}
+    if guess:
+        shown["guess"] = True
+    page = {"guess": guess,
+            "sounds": [{"id": s.id, "emoji": s.emoji, "cs": s.cs, "en": s.en,
+                        "url": sounds.recording(s.id)} for s in picked]}
+    names = ", ".join(s.en for s in picked)
+    return shown, page, f"Playing for the child after you speak: {names}."
 
 
 def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
@@ -756,6 +862,14 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
             # Claude's raw SVG again.
             return ToolCall(name=name, input={"title": title}, picture=picture,
                             result="The picture is now on the child's screen.",
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif name == "play_music" and settings.music_enabled:
+            shown, tune, result = play_music(tool_input)
+            return ToolCall(name=name, input=shown, music=tune, result=result,
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif name == "play_sound" and settings.sounds_enabled:
+            shown, page, result = play_sound(tool_input)
+            return ToolCall(name=name, input=shown, sound=page, result=result,
                             ms=int((time.perf_counter() - start) * 1000))
         else:
             raise ToolError(f"unknown tool {name!r}")

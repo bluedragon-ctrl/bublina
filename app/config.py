@@ -73,6 +73,10 @@ class Settings:
 
     # Simple pictures drawn by Claude. Turn off on a device without a screen.
     drawing_enabled: bool = True
+    # Tunes played on a piano in the browser (the page needs speakers, not a screen).
+    music_enabled: bool = True
+    # Sound effects (animals, weather, vehicles...) played in the browser.
+    sounds_enabled: bool = True
 
     parent_pin: str = ""
     log_retention_days: int = 0
@@ -131,6 +135,8 @@ class Settings:
             wikipedia_user_agent=(e("WIKIPEDIA_USER_AGENT") or "").strip()
             or DEFAULT_WIKIPEDIA_USER_AGENT,
             drawing_enabled=_bool(e("DRAWING"), True),
+            music_enabled=_bool(e("MUSIC"), True),
+            sounds_enabled=_bool(e("SOUNDS"), True),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             api_trace_turns=_int(e("API_TRACE_TURNS"), 20),

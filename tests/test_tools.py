@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from app import tools
+from app import music, sounds, tools
 from app.config import Settings
 
 TODAY = date(2026, 12, 3)
@@ -180,10 +180,10 @@ def test_weather_timeout(s):
 
 def test_weather_tool_only_offered_when_configured(s):
     assert [t["name"] for t in tools.definitions(s)] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
     off = dataclasses.replace(s, weather_latitude=None)
     assert [t["name"] for t in tools.definitions(off)] == [
-        "calculate", "lookup_encyclopedia", "draw_picture"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound"]
     assert tools.run("get_weather", {"day": "now"}, off).ok is False
     assert "Praha" in tools.definitions(s)[1]["description"]
 
@@ -390,3 +390,90 @@ def test_drawing_can_be_turned_off(s):
     assert "draw_picture" not in [t["name"] for t in tools.definitions(off)]
     assert tools.run("draw_picture", {"title": "x", "svg": "<svg><circle r='1'/></svg>"},
                      off).ok is False
+
+
+# ------------------------------------------------------------------ music
+
+
+def test_run_play_music_plays_a_known_song(s):
+    call = tools.run("play_music", {"title": "Bratře Kubo", "song": "bratre-kubo"}, s)
+    assert call.ok and call.input == {"title": "Bratře Kubo", "song": "bratre-kubo"}
+    assert call.music["title"] == "Bratře Kubo" and call.music["tempo"] == 110
+    assert call.music["notes"][:3] == [[65, 1.0], [67, 1.0], [69, 1.0]]  # F4 G4 A4
+    assert "playing" in call.result
+    assert call.as_dict()["music"] == call.music
+    assert "music" not in tools.run("calculate", {"expression": "1+1"}, s).as_dict()
+
+
+def test_run_play_music_plays_a_new_tune(s):
+    call = tools.run("play_music", {"title": "?", "notes": " C4/4 E4  G4/2 ", "tempo": 500}, s)
+    assert call.ok and call.input == {"title": "?", "notes": "C4/4 E4 G4/2", "tempo": 200}
+    assert call.music["notes"] == [[60, 1.0], [64, 1.0], [67, 2.0]]
+
+
+@pytest.mark.parametrize("tool_input, message", [
+    ({"title": "x", "song": "baby-shark"}, "unknown song"),
+    ({"title": "x"}, "give a song or notes"),
+    ({"title": "x", "notes": "C4/4 X9"}, "can't read note"),
+    ({"title": "x", "notes": "C4/1 " * 20, "tempo": 50}, "too long"),
+])
+def test_run_play_music_reports_bad_tunes(s, tool_input, message):
+    call = tools.run("play_music", tool_input, s)
+    assert call.ok is False and message in call.result and call.music is None
+
+
+def test_music_can_be_turned_off(s):
+    off = dataclasses.replace(s, music_enabled=False)
+    assert "play_music" not in [t["name"] for t in tools.definitions(off)]
+    assert tools.run("play_music", {"title": "x", "song": "twinkle"}, off).ok is False
+
+
+def test_music_tool_lists_the_songbook(s):
+    [tool] = [t for t in tools.definitions(s) if t["name"] == "play_music"]
+    assert tool["input_schema"]["properties"]["song"]["enum"] == list(music.songbook())
+    assert "bratre-kubo = Bratře Kubo / Frère Jacques" in tool["description"]
+
+
+# ------------------------------------------------------------------ sounds
+
+
+def test_run_play_sound_plays_sounds_in_order(s):
+    call = tools.run("play_sound", {"sounds": ["cow", "rain"]}, s)
+    assert call.ok and call.input == {"sounds": ["cow", "rain"]}
+    assert call.sound["guess"] is False
+    assert [x["id"] for x in call.sound["sounds"]] == ["cow", "rain"]
+    cow = call.sound["sounds"][0]
+    assert (cow["emoji"], cow["cs"], cow["en"]) == ("🐄", "kráva", "cow")
+    assert "url" in cow  # a recording's URL, or None when the browser synthesizes it
+    assert "cow, rain" in call.result
+    assert call.as_dict()["sound"] == call.sound
+    assert "sound" not in tools.run("calculate", {"expression": "1+1"}, s).as_dict()
+
+
+def test_run_play_sound_guessing_game(s):
+    call = tools.run("play_sound", {"sounds": "owl", "guess": True}, s)
+    assert call.ok and call.sound["guess"] is True and call.input == {"sounds": ["owl"], "guess": True}
+
+
+@pytest.mark.parametrize("tool_input, message", [
+    ({}, "give one to four sounds"),
+    ({"sounds": []}, "give one to four sounds"),
+    ({"sounds": ["cow"] * 5}, "too many sounds"),
+    ({"sounds": ["unicorn"]}, "unknown sound 'unicorn'; known sounds: cow, pig"),
+])
+def test_run_play_sound_reports_bad_input(s, tool_input, message):
+    call = tools.run("play_sound", tool_input, s)
+    assert call.ok is False and message in call.result and call.sound is None
+
+
+def test_sounds_can_be_turned_off(s):
+    off = dataclasses.replace(s, sounds_enabled=False)
+    assert "play_sound" not in [t["name"] for t in tools.definitions(off)]
+    assert tools.run("play_sound", {"sounds": ["cow"]}, off).ok is False
+
+
+def test_sound_tool_lists_the_catalogue(s):
+    [tool] = [t for t in tools.definitions(s) if t["name"] == "play_sound"]
+    items = tool["input_schema"]["properties"]["sounds"]["items"]
+    assert items["enum"] == list(sounds.catalogue())
+    assert "cow = kráva / cow" in tool["description"]
