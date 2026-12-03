@@ -16,8 +16,9 @@ export const UI = {
                 why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
                      "přesně, počasí zjistí, jak je venku, encyklopedie najde, co se o věci ví, kreslení nakreslí obrázek, hudba zahraje písničku na klavír, zvuky přehrají, jak dělá třeba kravička, a hádání slov otevře okénko s hrou a hlídá tajné slovo. Bez nástroje by Bublina jen odhadovala. " +
                      "Velké chatboty to dělají úplně stejně!" },
-        game: { hint: (h) => `Nápověda: ${h}`, won: "Uhodnuto! 🎉", lost: "Bublinky došly…", stop: "Konec hry", done: "Hotovo",
-                wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}` } },
+        // Games in a window (game.js), and each game's own texts.
+        game: { stop: "Konec hry", done: "Hotovo", result: { won: "Hurá, máš to! 🎉", lost: "Tentokrát to nevyšlo…" } },
+        wordGame: { won: "Uhodnuto! 🎉", hint: (h) => `Nápověda: ${h}`, wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}` } },
   en: { lang: "en", talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…", playing: "Playing…",
         oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
         newConv: "Again", newConvTitle: "New conversation", placeholder: "Type a question…", send: "Send",
@@ -33,6 +34,6 @@ export const UI = {
                 why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
                      "right, the weather tool checks what it's like outside, the encyclopedia looks things up, the drawing tool draws pictures, the music tool plays tunes on the piano, the sound tool plays sounds like a cow mooing, and the word game opens a game window and keeps the secret word. Without tools Bublina could " +
                      "only guess. Big chatbots work the same way!" },
-        game: { hint: (h) => `Hint: ${h}`, won: "You got it! 🎉", lost: "Out of bubbles…", stop: "Stop the game", done: "Done",
-                wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}` } },
+        game: { stop: "Stop the game", done: "Done", result: { won: "Hooray, you did it! 🎉", lost: "Not this time…" } },
+        wordGame: { won: "You got it! 🎉", hint: (h) => `Hint: ${h}`, wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}` } },
 };

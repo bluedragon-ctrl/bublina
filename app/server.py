@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
-from . import wordgame
+from . import games
 from .config import ROOT, Settings
 from .sky import sky_state
 from .under_the_hood import render as render_under_the_hood
@@ -51,8 +51,8 @@ class ChatRequest(BaseModel):
     speak: bool = False
 
 
-class GuessRequest(BaseModel):
-    letter: str = ""
+class MoveRequest(BaseModel):
+    move: dict = {}
 
 
 class GameEndRequest(BaseModel):
@@ -179,12 +179,12 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             return friendly_error(speak=speak)
         return _result_json(result)
 
-    # The word game window: letters are checked without Claude (see wordgame.py).
-    @app.post("/api/game/guess")
-    def api_game_guess(body: GuessRequest, request: Request, response: Response):
+    # Games in a window: moves are handled without Claude (see games/base.py).
+    @app.post("/api/game/move")
+    def api_game_move(body: MoveRequest, request: Request, response: Response):
         try:
-            game = assistant.game_guess(session_id(request, response), body.letter[:4])
-        except wordgame.GameError as exc:
+            game = assistant.game_move(session_id(request, response), body.move)
+        except games.GameError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         if game is None:
             return JSONResponse({"error": "no game"}, status_code=409)

@@ -203,7 +203,7 @@ async function handleResponse(res, pendingBubble) {
     if (state !== "idle") break;  // the child started something else
     await play();
   }
-  // A new word game opens its window once Bublina has said what it is.
+  // A new game opens its window once Bublina has said what it is.
   const game = calls.find((c) => c.game && c.game.status === "playing");
   if (game && state === "idle") {
     const lang = data.language || t.lang;

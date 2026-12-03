@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import apitrace, pipeline, wordgame
+from . import apitrace, pipeline, games
 from .config import Settings, load_lines
 from .safety import Blocklist, TurnLimiter
 from .turnlog import TurnLog
@@ -55,7 +55,7 @@ class _Session:
     # reply_id -> (text, language): only these may be spoken on request, so the
     # read-aloud endpoint can't be used to make ElevenLabs say anything else.
     speakable: dict[str, tuple[str, str]] = field(default_factory=dict)
-    game: wordgame.Slot = field(default_factory=wordgame.Slot)  # the word game, if any
+    game: games.Slot = field(default_factory=games.Slot)  # the game in the window, if any
 
 
 class SessionStore:
@@ -136,8 +136,8 @@ class SessionStore:
             session.summary = notes
             session.history = session.history[len(folded):]
 
-    def game(self, sid: str) -> wordgame.Slot:
-        """The session's word game slot (one turn at a time changes it)."""
+    def game(self, sid: str) -> games.Slot:
+        """The session's game slot (one turn or move at a time changes it)."""
         with self._lock:
             return self._sessions.setdefault(sid, _Session()).game
 
@@ -506,17 +506,13 @@ class Assistant:
         self._log(sid, input_mode, child_text, result, counted, speak, error)
         return result
 
-    def game_guess(self, sid: str, letter: str) -> dict | None:
-        """Check one letter of the session's word game. No Claude call, no turn.
+    def game_move(self, sid: str, data: dict) -> dict | None:
+        """One move in the session's game window. No Claude call, no turn.
 
-        Returns the board for the page, or None when no game is going on.
-        Raises wordgame.GameError for a bad letter.
+        Returns what the page draws, or None when no game is going on.
+        Raises games.GameError for a move the game doesn't accept.
         """
-        game = self.sessions.game(sid).game
-        if game is None or game.finished:
-            return None
-        game.guess(letter)
-        return game.for_page()
+        return self.sessions.game(sid).move(data)
 
     def game_end(self, sid: str, *, speak: bool, language: str | None = None
                  ) -> TurnResult | None:
@@ -524,12 +520,10 @@ class Assistant:
 
         A game still going on counts as given up. None when there is no game.
         """
-        slot = self.sessions.game(sid)
-        game, slot.game = slot.game, None
-        if game is None:
+        note = self.sessions.game(sid).end()
+        if note is None:
             return None
-        game.give_up()
-        return self.handle_text(sid, wordgame.result_note(game), speak=speak, input_mode="game",
+        return self.handle_text(sid, note, speak=speak, input_mode="game",
                                 detected_language=language)
 
     def reset(self, sid: str) -> None:

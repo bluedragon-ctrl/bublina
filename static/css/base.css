@@ -115,23 +115,7 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 .tool-sounds .tool-notes span { padding: .1rem .5rem; background: rgba(255,255,255,.55); }
 .tool-sounds .tool-notes span.hidden { cursor: pointer; }
 .tool-sounds .tool-notes span.on { background: #fbbf24; }
-/* word game: letter boxes and bubbles (a wrong guess pops one), on the card and in the game window */
-.game { margin: .35rem 0 .2rem; }
-.game-board { display: flex; flex-wrap: wrap; gap: .3rem; }
-.game-board span { width: 2.1em; height: 2.5em; display: grid; place-items: center; background: #fff;
-                   border-bottom: 4px solid #a8790f; border-radius: .45rem; font-size: clamp(1.1rem, 3.2vw, 1.4rem);
-                   font-weight: 700; }
-.game-board span.new { background: #bbf7d0; animation: pop .35s ease-out; }
-.game-board span.missed { color: #c2410c; }
-.game.won .game-board span { background: #bbf7d0; }
-.game-bubbles { display: flex; flex-wrap: wrap; gap: .1rem; margin: .45rem 0 .2rem; }
-.game-bubbles .b { width: 30px; height: 30px; display: grid; place-items: center; }
-.game-bubbles .b > svg { width: 100%; height: 100%; grid-area: 1 / 1; }
-.game-bubbles .popping > svg:last-child { animation: bubble-pop .6s ease-in forwards; }
-@keyframes bubble-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); opacity: 1; }
-                        100% { transform: scale(1.6); opacity: 0; } }
-.game-wrong { min-height: 1.3em; font-size: 1rem; font-weight: 700; color: #b45309; }
-/* the game window: the child plays here, Bublina waits until it closes */
+/* games in a window (game.js): the window every game shares */
 .game-window { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1rem;
                background: rgba(16, 22, 58, .55); animation: pop .25s ease-out; }
 .gw-panel { width: min(100%, 620px); max-height: 100%; overflow-y: auto; background: #fff6d9;
@@ -139,29 +123,47 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
             box-shadow: 0 10px 40px rgba(0,0,0,.3); }
 .gw-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; }
 .gw-title { font-size: 1.1rem; font-weight: 700; color: #6b5214; }
-.gw-hint { font-size: clamp(1.3rem, 4vw, 1.7rem); font-weight: 700; }
-.game-window .game { margin: .6rem 0 .3rem; }
-.game-window .game-board { justify-content: center; gap: .4rem; }
-.game-window .game-board span { font-size: clamp(1.5rem, 6vw, 2.3rem); }
-.game-window .game-bubbles { justify-content: center; }
-.game-window .game-bubbles .b { width: clamp(34px, 8vw, 46px); height: clamp(34px, 8vw, 46px); }
-.game-window .game-wrong { text-align: center; }
+.gw-sub { font-size: clamp(1.3rem, 4vw, 1.7rem); font-weight: 700; }
 .gw-result { text-align: center; font-size: clamp(1.4rem, 5vw, 2rem); font-weight: 700; color: #be185d; }
 .gw-result:empty { display: none; }
-.game-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr)); gap: .35rem; margin-top: .6rem; }
-.game-keys button { min-height: 3rem; border: none; border-radius: .7rem; background: #fff; color: var(--ink);
-                    font: inherit; font-size: 1.35rem; font-weight: 700; cursor: pointer;
-                    box-shadow: 0 3px 0 #c99a2e; padding: 0; }
-.game-keys button:hover:not(:disabled) { background: #fde68a; }
-.game-keys button:disabled { cursor: default; box-shadow: none; opacity: .55; }
-.game-keys button.yes { background: #bbf7d0; opacity: .8; }
-.game-keys button.no { background: #fecaca; text-decoration: line-through; }
-.game-window.done .game-keys { display: none; }
 .gw-close { display: block; margin: .9rem auto 0; padding: .55rem 1.4rem; border: none; border-radius: 999px;
             background: #a8790f; color: #fff; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer; }
 .game-window.done .gw-close { background: #d63a78; font-size: 1.4rem; padding: .7rem 2rem; }
-@media (prefers-reduced-motion: reduce) { .game-board span.new, .game-window { animation: none; }
-                                          .game-bubbles .popping > svg:last-child { display: none; } }
+@media (prefers-reduced-motion: reduce) { .game-window { animation: none; } }
+
+/* the word game (games/word_game.js): letter boxes, bubbles, keyboard */
+.word-game { margin: .35rem 0 .2rem; }
+.wg-board { display: flex; flex-wrap: wrap; gap: .3rem; }
+.wg-board span { width: 2.1em; height: 2.5em; display: grid; place-items: center; background: #fff;
+                 border-bottom: 4px solid #a8790f; border-radius: .45rem; font-size: clamp(1.1rem, 3.2vw, 1.4rem);
+                 font-weight: 700; }
+.wg-board span.new { background: #bbf7d0; animation: pop .35s ease-out; }
+.wg-board span.missed { color: #c2410c; }
+.word-game.won .wg-board span { background: #bbf7d0; }
+.wg-bubbles { display: flex; flex-wrap: wrap; gap: .1rem; margin: .45rem 0 .2rem; }
+.wg-bubbles .b { width: 30px; height: 30px; display: grid; place-items: center; }
+.wg-bubbles .b > svg { width: 100%; height: 100%; grid-area: 1 / 1; }
+.wg-bubbles .popping > svg:last-child { animation: bubble-pop .6s ease-in forwards; }
+@keyframes bubble-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); opacity: 1; }
+                        100% { transform: scale(1.6); opacity: 0; } }
+.wg-wrong { min-height: 1.3em; font-size: 1rem; font-weight: 700; color: #b45309; }
+.game-window .word-game { margin: .6rem 0 .3rem; }
+.game-window .wg-board { justify-content: center; gap: .4rem; }
+.game-window .wg-board span { font-size: clamp(1.5rem, 6vw, 2.3rem); }
+.game-window .wg-bubbles { justify-content: center; }
+.game-window .wg-bubbles .b { width: clamp(34px, 8vw, 46px); height: clamp(34px, 8vw, 46px); }
+.game-window .wg-wrong { text-align: center; }
+.wg-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr)); gap: .35rem; margin-top: .6rem; }
+.wg-keys[hidden] { display: none; }
+.wg-keys button { min-height: 3rem; border: none; border-radius: .7rem; background: #fff; color: var(--ink);
+                  font: inherit; font-size: 1.35rem; font-weight: 700; cursor: pointer;
+                  box-shadow: 0 3px 0 #c99a2e; padding: 0; }
+.wg-keys button:hover:not(:disabled) { background: #fde68a; }
+.wg-keys button:disabled { cursor: default; box-shadow: none; opacity: .55; }
+.wg-keys button.yes { background: #bbf7d0; opacity: .8; }
+.wg-keys button.no { background: #fecaca; text-decoration: line-through; }
+@media (prefers-reduced-motion: reduce) { .wg-board span.new { animation: none; }
+                                          .wg-bubbles .popping > svg:last-child { display: none; } }
 @keyframes pop { from { transform: translateY(10px) scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* ---------- controls: talk button under the face ---------- */

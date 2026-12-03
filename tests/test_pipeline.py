@@ -456,8 +456,8 @@ def test_drawing_can_be_turned_off(s):
 
 
 def test_word_game_tool_starts_the_conversations_game(s):
-    from app import wordgame
-    slot = wordgame.Slot()
+    from app import games
+    slot = games.Slot()
     client = ScriptedClient(
         _msg(_tool_use("word_game", {"word": "kočka", "hint": "zvíře"}), stop="tool_use"),
         _msg(_text("[silly] Hádej, je to zvíře!")),

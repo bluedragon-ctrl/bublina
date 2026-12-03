@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import anthropic
 import httpx
 
-from . import apitrace, tools, wordgame
+from . import apitrace, tools, games
 from .config import Settings, load_summary_prompt, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
@@ -237,7 +237,7 @@ def think_full(
     summary: str = "",
     settings: Settings | None = None,
     client: anthropic.Anthropic | None = None,
-    game: wordgame.Slot | None = None,
+    game: games.Slot | None = None,
 ) -> Reply:
     """Ask Claude for a reply, with the emotion it chose.
 
@@ -245,10 +245,10 @@ def think_full(
     "content": str}`` dicts, oldest first. It is not modified. Store
     ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     ``summary`` holds the memory notes about older turns (see ``summarize``).
-    ``game`` holds the conversation's word game: the word_game tool starts one.
+    ``game`` holds the conversation's game: a game tool starts one (see games/).
     """
     s = settings or default_settings()
-    game = game if game is not None else wordgame.Slot()
+    game = game if game is not None else games.Slot()
     client = _client_for(s, client)
 
     messages = [*history, {"role": "user", "content": text}]
