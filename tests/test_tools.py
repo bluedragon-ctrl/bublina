@@ -180,9 +180,10 @@ def test_weather_timeout(s):
 
 def test_weather_tool_only_offered_when_configured(s):
     assert [t["name"] for t in tools.definitions(s)] == [
-        "calculate", "get_weather", "lookup_encyclopedia"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture"]
     off = dataclasses.replace(s, weather_latitude=None)
-    assert [t["name"] for t in tools.definitions(off)] == ["calculate", "lookup_encyclopedia"]
+    assert [t["name"] for t in tools.definitions(off)] == [
+        "calculate", "lookup_encyclopedia", "draw_picture"]
     assert tools.run("get_weather", {"day": "now"}, off).ok is False
     assert "Praha" in tools.definitions(s)[1]["description"]
 
@@ -306,3 +307,86 @@ def test_encyclopedia_can_be_turned_off(s):
     off = dataclasses.replace(s, encyclopedia_enabled=False)
     assert "lookup_encyclopedia" not in [t["name"] for t in tools.definitions(off)]
     assert tools.run("lookup_encyclopedia", {"query": "slon"}, off).ok is False
+
+
+# ------------------------------------------------------------------ drawing
+
+SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+
+
+def test_clean_svg_keeps_simple_shapes():
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="500">'
+           '<g transform="translate(10, 5) rotate(45)">'
+           '<circle cx="50" cy="50" r="30" fill="Orange" stroke="#333" stroke-width="2"/>'
+           '<path d="M10 10 L 20 20 Q 30 5 40 20 Z" fill="none" stroke-linecap="round"/></g>'
+           '<polygon points="1,2 3,4 5,6" fill="pink"/></svg>')
+    assert tools.clean_svg(svg) == (
+        SVG_OPEN + '<g transform="translate(10, 5) rotate(45)">'
+        '<circle cx="50" cy="50" r="30" fill="orange" stroke="#333" stroke-width="2"/>'
+        '<path d="M10 10 L 20 20 Q 30 5 40 20 Z" fill="none" stroke-linecap="round"/></g>'
+        '<polygon points="1,2 3,4 5,6" fill="pink"/></svg>')
+
+
+def test_clean_svg_works_without_namespace():
+    assert tools.clean_svg('<svg><rect x="1" y="2" width="3" height="4"/></svg>') == (
+        SVG_OPEN + '<rect x="1" y="2" width="3" height="4"/></svg>')
+
+
+@pytest.mark.parametrize("bad", [
+    '<script>alert(1)</script>',
+    '<circle cx="5" cy="5" r="5" onload="alert(1)"/>',
+    '<circle cx="5" cy="5" r="5" style="fill:url(javascript:alert(1))"/>',
+    '<circle cx="5" cy="5" r="5" fill="url(#x)"/>',
+    '<circle cx="5" cy="5" r="javascript:alert(1)"/>',
+    '<a href="javascript:alert(1)"><circle cx="5" cy="5" r="5"/></a>',
+    '<image href="https://example.com/x.png" width="10" height="10"/>',
+    '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">hi</div></foreignObject>',
+    '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#a"/>',
+    '<text x="1" y="1">hello</text>',
+    '<circle cx="5" cy="5" r="5" transform="matrix(1 0 0 1 0 0) url(x)"/>',
+    '<path d="M0 0 L10 10 url(x)"/>',
+])
+def test_clean_svg_drops_anything_unsafe(bad):
+    svg = f'<svg viewBox="0 0 100 100"><rect x="0" y="0" width="9" height="9"/>{bad}</svg>'
+    clean = tools.clean_svg(svg)
+    for word in ("script", "javascript", "href", "url", "style", "on", "image", "foreign",
+                 "text", "hello", "use", "matrix", "example"):
+        assert word not in clean.replace("xmlns", "").replace("round", ""), word
+    assert '<rect x="0" y="0" width="9" height="9"/>' in clean
+
+
+@pytest.mark.parametrize("svg, message", [
+    ("", "empty"),
+    ("<svg>" + "<circle/>" * 600 + "</svg>", "too big"),
+    ('<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>', "<!"),
+    ("<svg><circle", "not valid"),
+    ("<html><circle/></html>", "<svg>"),
+    ("<svg><text>hi</text></svg>", "no shapes"),
+    ("<svg>" + '<circle r="1"/>' * (tools.MAX_PICTURE_ELEMENTS + 1) + "</svg>", "too detailed"),
+    ("<svg><g><g><g><g><g><circle r='1'/></g></g></g></g></g></svg>", "nested"),
+])
+def test_clean_svg_rejects(svg, message):
+    with pytest.raises(tools.ToolError, match=message):
+        tools.clean_svg(svg)
+
+
+def test_run_draw_picture_returns_clean_picture(s):
+    call = tools.run("draw_picture", {"title": "  slunce  ",
+                                      "svg": '<svg><circle cx="50" cy="50" r="20" fill="gold"/></svg>'}, s)
+    assert call.ok and call.input == {"title": "slunce"}
+    assert call.picture == SVG_OPEN + '<circle cx="50" cy="50" r="20" fill="gold"/></svg>'
+    assert "screen" in call.result
+    assert call.as_dict()["picture"] == call.picture
+    assert "picture" not in tools.run("calculate", {"expression": "1+1"}, s).as_dict()
+
+
+def test_run_draw_picture_reports_bad_svg(s):
+    call = tools.run("draw_picture", {"title": "x", "svg": "<svg><circle"}, s)
+    assert call.ok is False and call.result.startswith("error:") and call.picture is None
+
+
+def test_drawing_can_be_turned_off(s):
+    off = dataclasses.replace(s, drawing_enabled=False)
+    assert "draw_picture" not in [t["name"] for t in tools.definitions(off)]
+    assert tools.run("draw_picture", {"title": "x", "svg": "<svg><circle r='1'/></svg>"},
+                     off).ok is False

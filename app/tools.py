@@ -1,5 +1,5 @@
-"""Tools Claude can call: a calculator (with random numbers), the weather and
-an encyclopedia (Wikipedia).
+"""Tools Claude can call: a calculator (with random numbers), the weather,
+an encyclopedia (Wikipedia) and a drawing board for simple pictures.
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -15,6 +15,7 @@ import random
 import threading
 import re
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -59,9 +60,13 @@ class ToolCall:
     result: str
     ok: bool = True
     ms: int = 0
+    picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        if data["picture"] is None:
+            del data["picture"]
+        return data
 
 
 class ToolError(Exception):
@@ -511,6 +516,105 @@ def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") ->
     return result
 
 
+# ---------------------------------------------------------------- drawing
+# Claude writes a tiny SVG as the tool's input. It is never shown as it is:
+# it is parsed and a fresh SVG is built from allowed shapes and attributes
+# only, so no scripts, links, styles or outside files can get through.
+
+PICTURE_SIZE = 100                 # the canvas is viewBox 0 0 100 100
+MAX_SVG_CHARS = 4000
+MAX_PICTURE_ELEMENTS = 40
+MAX_PICTURE_DEPTH = 4              # nested <g> groups
+MAX_PATH_COMMANDS = 200
+MAX_TITLE_CHARS = 60
+
+_SVG_NS = "{http://www.w3.org/2000/svg}"
+_SHAPES = {"g", "circle", "ellipse", "rect", "line", "polyline", "polygon", "path"}
+_NUMBER = re.compile(r"-?(\d+(\.\d*)?|\.\d+)")
+_NUMBER_ATTRS = {"cx", "cy", "r", "rx", "ry", "x", "y", "width", "height", "x1", "y1", "x2",
+                 "y2", "stroke-width", "opacity", "fill-opacity", "stroke-opacity"}
+_COLOR = re.compile(r"none|[a-z]{3,20}|#[0-9a-f]{3}|#[0-9a-f]{6}")
+_ENUM_ATTRS = {"stroke-linecap": {"butt", "round", "square"},
+               "stroke-linejoin": {"miter", "round", "bevel"},
+               "fill-rule": {"nonzero", "evenodd"}}
+_POINTS = re.compile(r"[\d.,\s-]{3,2000}")
+_PATH = re.compile(r"[MmLlHhVvCcSsQqTtAaZz\d.,\s-]{2,3000}")
+_PATH_COMMAND = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]")
+_TRANSFORM = re.compile(r"\s*((translate|rotate|scale)\(\s*-?[\d.]+(\s*[,\s]\s*-?[\d.]+){0,2}\s*\)\s*){1,3}")
+NUMBER_LIMIT = 1000                # no coordinate far outside the canvas
+
+
+def _clean_attr(name: str, value: str) -> str | None:
+    """The attribute's value if it is allowed, else None (dropped)."""
+    value = " ".join(value.split())
+    if name in _NUMBER_ATTRS:
+        if _NUMBER.fullmatch(value) and abs(float(value)) <= NUMBER_LIMIT:
+            return value
+        return None
+    if name in ("fill", "stroke"):
+        value = value.lower()
+        return value if _COLOR.fullmatch(value) else None
+    if name in _ENUM_ATTRS:
+        return value if value in _ENUM_ATTRS[name] else None
+    if name == "points":
+        return value if _POINTS.fullmatch(value) else None
+    if name == "d":
+        if not _PATH.fullmatch(value) or len(_PATH_COMMAND.findall(value)) > MAX_PATH_COMMANDS:
+            return None
+        return value
+    if name == "transform":
+        return value if _TRANSFORM.fullmatch(value) else None
+    return None  # everything else: style, href, on..., class, id, ...
+
+
+def clean_svg(svg: str) -> str:
+    """Rebuild ``svg`` from allowed shapes only. Raises ToolError if nothing usable is left."""
+    svg = str(svg or "").strip()
+    if not svg:
+        raise ToolError("empty picture")
+    if len(svg) > MAX_SVG_CHARS:
+        raise ToolError(f"picture too big: keep it under {MAX_SVG_CHARS} characters")
+    if "<!" in svg:  # DOCTYPE, ENTITY, CDATA: never needed for a drawing
+        raise ToolError("picture must not contain <! declarations")
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError as exc:
+        raise ToolError(f"picture is not valid SVG: {exc}") from None
+    if root.tag.removeprefix(_SVG_NS) != "svg":
+        raise ToolError("picture must start with <svg>")
+
+    count = 0
+    out: list[str] = []
+
+    def walk(element, depth: int) -> None:
+        nonlocal count
+        for child in element:
+            tag = child.tag.removeprefix(_SVG_NS) if isinstance(child.tag, str) else ""
+            if tag not in _SHAPES:
+                continue  # text, image, script, foreignObject, ...: dropped with children
+            count += 1
+            if count > MAX_PICTURE_ELEMENTS:
+                raise ToolError(f"picture too detailed: at most {MAX_PICTURE_ELEMENTS} shapes")
+            attrs = []
+            for name, value in child.attrib.items():
+                if (clean := _clean_attr(name, value)) is not None:
+                    attrs.append(f' {name}="{clean}"')
+            if tag == "g":
+                if depth >= MAX_PICTURE_DEPTH:
+                    raise ToolError("picture has too many nested groups")
+                out.append(f"<g{''.join(attrs)}>")
+                walk(child, depth + 1)
+                out.append("</g>")
+            else:
+                out.append(f"<{tag}{''.join(attrs)}/>")
+
+    walk(root, 0)
+    if not any(not part.startswith(("<g", "</g")) for part in out):
+        raise ToolError("picture has no shapes")
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PICTURE_SIZE} '
+            f'{PICTURE_SIZE}">{"".join(out)}</svg>')
+
+
 # ---------------------------------------------------------------- for Claude
 
 
@@ -581,6 +685,55 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["query", "language"],
             },
         })
+    if settings.drawing_enabled:
+        tools.append({
+            "name": "draw_picture",
+            "description": (
+                "Draws a simple picture on the child's screen. Use it when the child asks you to "
+                "draw or show something, or in a drawing game (you draw, the child guesses). "
+                "Write the picture as SVG on a 100 x 100 canvas: <svg viewBox=\"0 0 100 100\"> "
+                "with only these shapes: circle, ellipse, rect, line, polyline, polygon, path "
+                "and g (groups). Allowed attributes: coordinates and sizes, fill, stroke, "
+                "stroke-width, stroke-linecap, stroke-linejoin, opacity and transform "
+                "(translate, rotate, scale). No text, no style, no images, no gradients. "
+                "Keep it very simple, like a cheerful sticker a five-year-old would draw: "
+                "5 to 15 big shapes, flat colours, thick dark outlines (stroke=\"#333\" "
+                "stroke-width=\"2\"), whole numbers. Use most of the canvas, roughly from 10 "
+                "to 90, with the thing in the middle. Parts must touch or overlap; nothing "
+                "floats. Draw back parts first (legs, tail, far wing), then the body, then the "
+                "head and face. Show what makes the thing recognisable, bigger than in real "
+                "life: the giraffe's long neck, the elephant's trunk, the dragon's spikes, "
+                "wings and fire. "
+                "Use colour names (red, orange, gold, green, skyblue, royalblue, purple, pink, "
+                "brown, black, white, gray) or #rgb. Example, a cat face: "
+                '<svg viewBox="0 0 100 100"><polygon points="25,40 30,12 48,32" fill="orange" '
+                'stroke="#333" stroke-width="2"/><polygon points="75,40 70,12 52,32" '
+                'fill="orange" stroke="#333" stroke-width="2"/><circle cx="50" cy="55" r="32" '
+                'fill="orange" stroke="#333" stroke-width="2"/><circle cx="38" cy="50" r="4"/>'
+                '<circle cx="62" cy="50" r="4"/><polygon points="46,62 54,62 50,67" fill="pink"/>'
+                '</svg> Example, a pig from the side: <svg viewBox="0 0 100 100">'
+                '<rect x="26" y="58" width="9" height="22" fill="pink" stroke="#333" '
+                'stroke-width="2"/><rect x="54" y="58" width="9" height="22" fill="pink" '
+                'stroke="#333" stroke-width="2"/><path d="M18 50 q-8 -4 -4 -12" fill="none" '
+                'stroke="#333" stroke-width="2"/><ellipse cx="44" cy="52" rx="28" ry="19" '
+                'fill="pink" stroke="#333" stroke-width="2"/><polygon points="64,32 67,18 78,30" '
+                'fill="pink" stroke="#333" stroke-width="2"/><circle cx="72" cy="42" r="15" '
+                'fill="pink" stroke="#333" stroke-width="2"/><ellipse cx="86" cy="46" rx="5" '
+                'ry="7" fill="hotpink" stroke="#333" stroke-width="2"/><circle cx="76" cy="38" '
+                'r="2"/></svg>'
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string",
+                              "description": "What the picture shows, in two or three words, "
+                                             "in the child's language. In a guessing game, "
+                                             "write \"?\" so the answer stays secret."},
+                    "svg": {"type": "string", "description": "The SVG picture."},
+                },
+                "required": ["title", "svg"],
+            },
+        })
     return tools
 
 
@@ -596,6 +749,14 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
         elif name == "lookup_encyclopedia":
             result = lookup_encyclopedia(settings, str(tool_input.get("query", "")),
                                          str(tool_input.get("language", "cs")))
+        elif name == "draw_picture" and settings.drawing_enabled:
+            picture = clean_svg(str(tool_input.get("svg", "")))
+            title = " ".join(str(tool_input.get("title", "")).split())[:MAX_TITLE_CHARS]
+            # The page shows the cleaned picture; logs and the tool card don't need
+            # Claude's raw SVG again.
+            return ToolCall(name=name, input={"title": title}, picture=picture,
+                            result="The picture is now on the child's screen.",
+                            ms=int((time.perf_counter() - start) * 1000))
         else:
             raise ToolError(f"unknown tool {name!r}")
         ok = True

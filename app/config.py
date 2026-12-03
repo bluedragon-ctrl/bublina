@@ -71,6 +71,9 @@ class Settings:
     encyclopedia_enabled: bool = True
     wikipedia_user_agent: str = DEFAULT_WIKIPEDIA_USER_AGENT
 
+    # Simple pictures drawn by Claude. Turn off on a device without a screen.
+    drawing_enabled: bool = True
+
     parent_pin: str = ""
     log_retention_days: int = 0
     # How many recent turns keep their full API calls (in memory) for the
@@ -127,6 +130,7 @@ class Settings:
             encyclopedia_enabled=_bool(e("ENCYCLOPEDIA"), True),
             wikipedia_user_agent=(e("WIKIPEDIA_USER_AGENT") or "").strip()
             or DEFAULT_WIKIPEDIA_USER_AGENT,
+            drawing_enabled=_bool(e("DRAWING"), True),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             api_trace_turns=_int(e("API_TRACE_TURNS"), 20),
