@@ -14,8 +14,9 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = ROOT / "prompts"
-# Wikipedia asks every program to say who it is: https://meta.wikimedia.org/wiki/User-Agent_policy
-DEFAULT_WIKIPEDIA_USER_AGENT = "Bublina/1.0 (children's voice assistant)"
+# Wikipedia requires every program to say who it is and how to reach its
+# makers, or it answers 403: https://meta.wikimedia.org/wiki/User-Agent_policy
+DEFAULT_WIKIPEDIA_USER_AGENT = "Bublina/1.0 (children's voice assistant; https://github.com/bluedragon-ctrl/bublina)"
 
 
 def _bool(value: str | None, default: bool) -> bool:
