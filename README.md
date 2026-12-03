@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds
+                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -75,6 +75,7 @@ Open <http://localhost:8000>.
 | `DRAWING` | `true` | Offer the drawing tool. Set `false` on a device without a screen. |
 | `MUSIC` | `true` | Offer the music tool (tunes on a piano in the browser). |
 | `SOUNDS` | `true` | Offer the sound tool (animal, weather and other sound effects in the browser). |
+| `WORD_GAME` | `true` | Offer the word game (like hangman, with bubbles). Set `false` on a device without a screen. |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -130,6 +131,13 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **How they sound:** every sound has a recipe in `static/js/sounds.js` that makes it in the browser from oscillators, filters and noise. Nothing is downloaded, but the animals sound cartoon-like. A recording in `static/sounds/<id>.mp3` (or `.ogg`, `.wav`) is played instead when it exists.
   - **Recordings:** `python scripts/make_sounds.py` makes the missing ones with ElevenLabs sound effects from each sound's description, using `ELEVENLABS_API_KEY` (it spends ElevenLabs credits; `--dry-run` lists what it would make; `python scripts/make_sounds.py cow` makes one again). Or add your own recordings (your own, CC0 or public domain) and note their source in `static/sounds/README.md`.
   - **Adding a sound:** add an entry to `app/sounds.json` and a recipe in `static/js/sounds.js`; a test checks that every sound has one.
+- **Games in a window:** some tools open a game the child plays on the screen, without Claude. Claude only starts it (one turn); after Bublina's reply a window opens. Each move goes to `POST /api/game/move` and is handled by the server, which costs nothing and doesn't count toward the daily limit. When the child closes the window (*Hotovo* after the game, or *Konec hry* to stop early), `POST /api/game/end` sends Claude one note with the result and Bublina comments on it (`input_mode` `game` in the log). A whole game is two turns. One game runs at a time per conversation; **↺ New conversation** or a server restart forgets it. Whatever Claude passes to start a game (a secret word, a hint) goes through the blocklist first. Secrets stay on the server until the game is over, so the page and the tool card can't give them away; *Under the hood* still shows them, in Claude's real request.
+  - **Word game** (`word_game`): hangman (*šibenice*), but nobody hangs: 8 bubbles float under the board, and every wrong letter pops one. Claude picks the word (3–12 letters, one word) and a hint such as *zvíře*; the child taps letters or types them. Accents don't matter: *C* also uncovers *Č*, so the keyboard has just A–Z. After a lost game the missing letters show in orange. `WORD_GAME=false` turns it off.
+  - **Adding a game:**
+    1. `app/games/<kind>.py`: a subclass of `Game` (`app/games/base.py` explains each method). `tool()` is the description and input Claude sees, `start()` builds the game from Claude's input, `move()` handles one move from the page, `state()` is what the page draws (no secrets while playing), and `result()` tells Claude how it went. Set `status` to `won`, `lost` or `done` when it's over.
+    2. Add the class to `GAMES` in `app/games/__init__.py`, and a setting to turn it off if you like (`enabled()`).
+    3. `static/js/games/<kind>.js`: `card()` draws it on the tool card, `mount()` and `update()` draw the window and send moves, `key()` handles a real keyboard (`static/js/game.js` explains each). Import it in `game.js`, and add its title to `tool` and its texts in `i18n.js`.
+    4. A test checks that every game has its tool and its page part.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
 
@@ -189,9 +197,10 @@ The tests fake every external API, so they run offline and cost nothing.
 
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
-app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds) and the date line
+app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds, games) and the date line
 app/music.py      the music tool's note format and songbook (songs.json)
 app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
+app/games/        games in a window: base.py (what every game has), word_game.py
 app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter
@@ -202,7 +211,7 @@ app/under_the_hood.py  the /parent/api page that shows them, with explanations
 app/config.py     settings from .env
 static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
-static/js/        main.js (talk, audio, recording), chat.js, face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
+static/js/        main.js (talk, audio, recording), chat.js, game.js (the game window; games/: each game), face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
 static/piano/     piano samples; static/sounds/: sound effect recordings (optional)
 scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs
 prompts/          system prompt, memory-notes prompt, blocklist, fixed lines

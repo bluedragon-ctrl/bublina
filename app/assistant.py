@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import apitrace, pipeline
+from . import apitrace, pipeline, games
 from .config import Settings, load_lines
 from .safety import Blocklist, TurnLimiter
 from .turnlog import TurnLog
@@ -55,6 +55,7 @@ class _Session:
     # reply_id -> (text, language): only these may be spoken on request, so the
     # read-aloud endpoint can't be used to make ElevenLabs say anything else.
     speakable: dict[str, tuple[str, str]] = field(default_factory=dict)
+    game: games.Slot = field(default_factory=games.Slot)  # the game in the window, if any
 
 
 class SessionStore:
@@ -134,6 +135,11 @@ class SessionStore:
                 return  # history changed meanwhile (trimmed by the safety net)
             session.summary = notes
             session.history = session.history[len(folded):]
+
+    def game(self, sid: str) -> games.Slot:
+        """The session's game slot (one turn or move at a time changes it)."""
+        with self._lock:
+            return self._sessions.setdefault(sid, _Session()).game
 
     def remember_reply(self, sid: str, text: str, language: str) -> str:
         reply_id = secrets.token_urlsafe(8)
@@ -423,7 +429,8 @@ class Assistant:
         t0 = time.perf_counter()
         try:
             answer = pipeline.think_full(history, text, summary=summary,
-                                         settings=self.settings)
+                                         settings=self.settings,
+                                         game=self.sessions.game(sid))
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
             usage = dict(getattr(answer, "usage", None) or {})
@@ -498,6 +505,26 @@ class Assistant:
             self.limiter.add(self.turn_log.today())
         self._log(sid, input_mode, child_text, result, counted, speak, error)
         return result
+
+    def game_move(self, sid: str, data: dict) -> dict | None:
+        """One move in the session's game window. No Claude call, no turn.
+
+        Returns what the page draws, or None when no game is going on.
+        Raises games.GameError for a move the game doesn't accept.
+        """
+        return self.sessions.game(sid).move(data)
+
+    def game_end(self, sid: str, *, speak: bool, language: str | None = None
+                 ) -> TurnResult | None:
+        """The game window closed: tell Claude how it went, so Bublina can comment.
+
+        A game still going on counts as given up. None when there is no game.
+        """
+        note = self.sessions.game(sid).end()
+        if note is None:
+            return None
+        return self.handle_text(sid, note, speak=speak, input_mode="game",
+                                detected_language=language)
 
     def reset(self, sid: str) -> None:
         self.sessions.clear(sid)

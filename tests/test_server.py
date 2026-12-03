@@ -466,3 +466,46 @@ def test_sounds_are_returned_and_logged(client, fake):
     assert r["tools"] == [{"name": "play_sound", "input": {"sounds": ["cow"]},
                            "result": "playing", "ok": True, "sound": sound}]
     assert _log_entries(client)[0]["tools"][0]["sound"] == sound
+
+
+
+def test_word_game_plays_without_claude_and_claude_comments_the_end(client, fake):
+    from app.games.word_game import WordGame
+    from app.tools import ToolCall
+    client.post("/api/chat", json={"text": "Šibenice"})
+    move = lambda letter: client.post("/api/game/move", json={"move": {"letter": letter}})
+    assert move("a").status_code == 409  # no game yet
+    [slot] = {id(g): g for g in fake.games_seen}.values()
+    slot.game = WordGame("pes", "zvíře")
+    fake.tools = [ToolCall("word_game", {"hint": "zvíře", "letters": 3}, "opens", True, 1,
+                           game=slot.game.for_page())]
+
+    for letter in "PX":
+        r = move(letter)
+        assert r.status_code == 200
+    assert r.json()["game"]["board"] == ["P", None, None] and r.json()["game"]["bubbles"] == 7
+    assert move("?!").status_code == 400
+    assert len(fake.think_calls) == 1  # guessing never calls Claude
+
+    fake.reply = "[caring] Skoro! Bylo to slovo pes. Další kolo?"
+    r = client.post("/api/game/end", json={"language": "cs"}).json()
+    assert r["reply"].startswith("Skoro")
+    history, note = fake.think_calls[-1]
+    assert "closed the game" in note and "PES" in note
+    assert _log_entries(client)[-1]["input_mode"] == "game"
+    assert client.post("/api/game/end", json={}).status_code == 409  # already reported
+
+
+def test_word_game_board_is_returned_and_the_game_belongs_to_the_session(client, fake):
+    from app.tools import ToolCall
+    board = {"hint": "zvíře", "board": [None, None, None], "bubbles": 8}
+    fake.reply = "[silly] Hádej!"
+    fake.tools = [ToolCall("word_game", {"action": "start", "letters": 3}, "started", True, 1,
+                           game=board)]
+    r = client.post("/api/chat", json={"text": "Šibenice"}).json()
+    assert r["tools"][0]["game"] == board
+    client.post("/api/chat", json={"text": "A"})
+    assert fake.games_seen[0] is fake.games_seen[1]
+    client.post("/api/reset")
+    client.post("/api/chat", json={"text": "B"})
+    assert fake.games_seen[2] is not fake.games_seen[0]

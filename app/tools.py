@@ -1,6 +1,7 @@
 """Tools Claude can call: a calculator (with random numbers), the weather,
 an encyclopedia (Wikipedia), a drawing board for simple pictures, a piano
-for tunes (see music.py) and sound effects (see sounds.py).
+for tunes (see music.py), sound effects (see sounds.py) and games the child
+plays in a window (see games/).
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -25,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import music, sounds
+from . import games, music, sounds
 from .config import Settings
 from .safety import Blocklist
 
@@ -65,10 +66,11 @@ class ToolCall:
     picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
     music: dict | None = None    # play_music only: {title, tempo, notes} for the page's piano
     sound: dict | None = None    # play_sound only: {guess, sounds: [...]} for the page to play
+    game: dict | None = None     # games only: what the game window draws (see games/)
 
     def as_dict(self) -> dict:
         data = asdict(self)
-        for key in ("picture", "music", "sound"):
+        for key in ("picture", "music", "sound", "game"):
             if data[key] is None:
                 del data[key]
         return data
@@ -804,6 +806,7 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["sounds"],
             },
         })
+    tools += games.definitions(settings)
     return tools
 
 
@@ -843,8 +846,13 @@ def play_sound(tool_input: dict) -> tuple[dict, dict, str]:
     return shown, page, f"Playing for the child after you speak: {names}."
 
 
-def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
-    """Run one tool. Never raises: failures come back with ``ok=False``."""
+def run(name: str, tool_input: dict, settings: Settings,
+        game: games.Slot | None = None) -> ToolCall:
+    """Run one tool. Never raises: failures come back with ``ok=False``.
+
+    ``game`` holds the conversation's game, which a game tool replaces (a
+    throwaway slot if not given).
+    """
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     start = time.perf_counter()
     try:
@@ -870,6 +878,15 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
         elif name == "play_sound" and settings.sounds_enabled:
             shown, page, result = play_sound(tool_input)
             return ToolCall(name=name, input=shown, sound=page, result=result,
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif games.available(name, settings):
+            try:
+                shown, page, result = games.start(
+                    name, tool_input, settings, game if game is not None else games.Slot(),
+                    _blocklist(settings.prompts_dir / "blocklist.txt"))
+            except games.GameError as exc:
+                raise ToolError(str(exc)) from None
+            return ToolCall(name=name, input=shown, game=page, result=result,
                             ms=int((time.perf_counter() - start) * 1000))
         else:
             raise ToolError(f"unknown tool {name!r}")

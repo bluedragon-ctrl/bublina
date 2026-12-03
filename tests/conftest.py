@@ -43,9 +43,11 @@ class FakeAPIs:
         self.fail_summary = None
         self.summary_text = "- Child is called Ema and likes cats."
         self.summary_seen = []  # notes passed to each think_full call
+        self.games_seen = []  # word game slots passed to each think_full call
 
-    def think_full(self, history, text, summary="", settings=None, client=None):
+    def think_full(self, history, text, summary="", settings=None, client=None, game=None):
         self.think_calls.append((list(history), text))
+        self.games_seen.append(game)
         self.summary_seen.append(summary)
         if self.fail_think:
             raise self.fail_think

@@ -1,6 +1,7 @@
 // The chat window: message rows, tool cards and replay buttons.
 
 import { noteName } from "./music.js";
+import { gameModule } from "./game.js";
 
 const chat = document.getElementById("chat");
 const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
@@ -20,6 +21,8 @@ const TOOL_ICONS = {
                             '<path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20v-3"/><path d="M8 7h8M8 11h6"/>'),
   play_sound: icon('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>'),
   play_music: icon('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
+  game: icon('<rect x="2" y="14" width="5" height="6" rx="1"/><rect x="9.5" y="14" width="5" height="6" rx="1"/>' +
+                  '<rect x="17" y="14" width="5" height="6" rx="1"/><circle cx="7" cy="6" r="3"/><circle cx="16" cy="7" r="2"/>'),
   draw_picture: icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
 };
@@ -46,6 +49,7 @@ export function removeBubble(bubble) {
 
 export function clearChat() {
   chat.innerHTML = "";
+  gameBox = null;
 }
 
 // Everything from the latest question on stays bright (question, tool cards, answer).
@@ -96,6 +100,11 @@ function describeTool(call, t) {
     // In a guessing game the sound's id would give the answer away.
     const args = guess ? { ...input, sounds: (input.sounds || []).map(() => "?") } : input;
     return { kind: "play_sound", main: "", sound: call.sound, args, hideResult: true };
+  }
+  const game = gameModule(call.game);
+  if (game) {  // a game in a window (see game.js)
+    return { kind: call.name, main: game.subtitle ? game.subtitle(call.game, t) : "",
+             game: call.game, hideResult: true };
   }
   return { kind: "other", main: call.result };
 }
@@ -189,6 +198,13 @@ function addSounds(card, sound, t, lang, player) {
   return play;
 }
 
+// A game's card shows the game too, and follows the game window.
+let gameBox = null;
+export function updateGameCard(state, t) {
+  const game = gameModule(state);
+  if (gameBox && game) game.card(gameBox, state, t);
+}
+
 // Returns a function that plays the card's tune or sounds, if it has any.
 export function addToolCard(call, t, assistantName, { lang = "cs", player = null } = {}) {
   const row = document.createElement("div");
@@ -201,7 +217,7 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   head.className = "tool-head";
   const iconEl = document.createElement("span");
   iconEl.className = "icon";
-  iconEl.innerHTML = TOOL_ICONS[info.kind] || TOOL_ICONS.other;
+  iconEl.innerHTML = TOOL_ICONS[info.kind] || (info.game ? TOOL_ICONS.game : TOOL_ICONS.other);
   const label = document.createElement("span");
   label.textContent = `${assistantName} ${t.tool.used}: ${t.tool[info.kind] || t.tool.other}`;
   const whyBtn = document.createElement("button");
@@ -245,6 +261,11 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   let play = null;
   if (call.ok !== false && info.music && player) play = addMusic(card, info.music, t, lang, player);
   if (call.ok !== false && info.sound && player) play = addSounds(card, info.sound, t, lang, player);
+  if (call.ok !== false && info.game) {
+    gameBox = document.createElement("div");
+    gameModule(info.game).card(gameBox, info.game, t);
+    card.append(gameBox);
+  }
   if (text.textContent) card.append(text);
   card.append(code);
   row.append(card);
