@@ -10,6 +10,7 @@ const TOOL_ICONS = {
   calculate: icon('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01' +
                   'M8 16h.01M12 16h.01M16 16h.01"/>'),
   random: icon('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M12 12h.01M9 15h.01M15 15h.01"/>'),
+  convert: icon('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
   days: icon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
   get_weather: icon('<circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1"/>' +
                     '<path d="M9 20h8a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1.6A3.2 3.2 0 0 0 9 20z"/>'),
@@ -62,6 +63,8 @@ function describeTool(call, t) {
     const expr = String(input.expression || "").trim();
     let m = expr.match(/^random\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)$/);
     if (m) return { kind: "random", main: t.tool.randomMain(m[1], m[2], call.result) };
+    m = expr.match(/^convert\(\s*(-?[\d.]+)\s*,\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*\)$/);
+    if (m) return { kind: "convert", main: `${m[1]} ${m[2]} = ${call.result} ${m[3]}`, hideResult: true };
     m = expr.match(/^days_until\(\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?\)$/);
     if (m) return { kind: "days", main: t.tool.daysMain(m[1], m[2], call.result) };
     return { kind: "calculate", main: `${pretty(expr)} = ${call.result}` };

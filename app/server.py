@@ -11,6 +11,7 @@ import logging
 import secrets
 import threading
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
@@ -47,6 +48,10 @@ class ChatRequest(BaseModel):
     speak: bool = False
 
 
+class SpeakRequest(BaseModel):
+    reply_id: str = ""
+
+
 def _result_json(result: TurnResult) -> dict:
     body: dict = {
         "reply": result.reply,
@@ -61,6 +66,8 @@ def _result_json(result: TurnResult) -> dict:
                          for call in result.tools]
     if result.audio:
         body["audio_base64"] = base64.b64encode(result.audio).decode("ascii")
+    if result.reply_id:
+        body["reply_id"] = result.reply_id  # text-only reply: "read aloud" button
     return body
 
 
@@ -174,6 +181,14 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             return friendly_error(speak=speak)
         return _result_json(result)
 
+    @app.post("/api/speak")
+    def api_speak(body: SpeakRequest, request: Request, response: Response):
+        """Audio for an earlier text-only reply of this browser (read-aloud button)."""
+        audio = assistant.speak_reply(session_id(request, response), body.reply_id[:40])
+        if not audio:
+            return JSONResponse({"ok": False}, status_code=404)
+        return {"ok": True, "audio_base64": base64.b64encode(audio).decode("ascii")}
+
     @app.post("/api/reset")
     def api_reset(request: Request, response: Response):
         assistant.reset(session_id(request, response))
@@ -236,7 +251,8 @@ def _page(title: str, body: str) -> str:
  body{{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#222}}
  table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid #ddd;padding:.4rem;
  text-align:left;vertical-align:top}} th{{background:#f4f4f8}} .f{{background:#fff3e0}}
- .muted{{color:#777;font-size:.85em}} input,button,select{{font-size:1rem;padding:.4rem}}
+ .muted{{color:#777;font-size:.85em}}
+ .stats{{background:#f4f4f8;border-radius:8px;padding:.7rem 1rem;margin:1rem 0;line-height:1.6}} input,button,select{{font-size:1rem;padding:.4rem}}
 </style></head><body>{body}</body></html>"""
 
 
@@ -289,7 +305,66 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
  <button>Log out</button></form>
 <p class="muted">Turns used today: {used} / {settings.max_turns_per_day or "∞"}.
  {len(entries)} entries on {e(day)}.</p>
+{_stats_html(entries, settings)}
 {table}""")
+
+
+def day_stats(entries: list[dict], settings: Settings) -> dict:
+    """Numbers for the summary box on the parent page."""
+    turns = [x for x in entries if x.get("input_mode") != "read_aloud"]
+    filtered = Counter(str(x.get("filtered")) for x in turns if x.get("filtered"))
+    tools = Counter(str(c.get("name")) for x in turns for c in x.get("tools") or []
+                    if isinstance(c, dict))
+    tokens = Counter()
+    for x in entries:
+        for k, v in (x.get("usage") or {}).items():
+            if isinstance(v, int):
+                tokens[k] += v
+    tts_chars = sum(int(x.get("tts_chars") or 0) for x in entries)
+    claude_cost = (tokens["input_tokens"] * settings.claude_price_input
+                   + tokens["output_tokens"] * settings.claude_price_output
+                   + tokens["cache_read_input_tokens"] * settings.claude_price_input * 0.1
+                   + tokens["cache_creation_input_tokens"] * settings.claude_price_input * 1.25
+                   ) / 1_000_000
+    return {
+        "turns": len(turns),
+        "voice": sum(1 for x in turns if x.get("input_mode") == "voice"),
+        "counted": sum(1 for x in turns if x.get("counted")),
+        "filtered": dict(filtered),
+        "tools": dict(tools.most_common()),
+        "tokens": dict(tokens),
+        "claude_cost": claude_cost,
+        "tts_chars": tts_chars,
+        "tts_cost": tts_chars / 1000 * settings.tts_price_per_1k_chars,
+        "read_aloud": len(entries) - len(turns),
+    }
+
+
+def _stats_html(entries: list[dict], settings: Settings) -> str:
+    if not entries:
+        return ""
+    e = html.escape
+    st = day_stats(entries, settings)
+    names = {"input": "blocked question", "output": "blocked reply", "refusal": "Claude declined",
+             "limit": "over the limit", "error": "error"}
+    filtered = ", ".join(f"{n} {names.get(k, k)}" for k, n in st["filtered"].items()) or "none"
+    tools = ", ".join(f"{e(k)} {n}×" for k, n in st["tools"].items()) or "none"
+    t = st["tokens"]
+    cache_read = t.get("cache_read_input_tokens", 0)
+    all_in = t.get("input_tokens", 0) + cache_read + t.get("cache_creation_input_tokens", 0)
+    cache = f" ({cache_read * 100 // all_in}% read from the prompt cache)" if all_in else ""
+    tts = f"{st['tts_chars']:,} characters"
+    if settings.tts_price_per_1k_chars:
+        tts += f" ≈ ${st['tts_cost']:.3f}"
+    elif st["tts_chars"]:
+        tts += ' <span class="muted">(set TTS_PRICE_PER_1K_CHARS for a price)</span>'
+    return f"""<div class="stats">
+ <b>{st["turns"]}</b> turns ({st["voice"]} asked by voice, {st["counted"]} counted toward the limit)
+ · filtered: {filtered}{f' · read aloud: {st["read_aloud"]}' if st["read_aloud"] else ""}<br>
+ Tools: {tools}<br>
+ Claude: {all_in:,} tokens in{cache}, {t.get("output_tokens", 0):,} out ≈ <b>${st["claude_cost"]:.4f}</b>
+ · Speech: {tts}
+</div>"""
 
 
 app = create_app()

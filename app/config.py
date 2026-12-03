@@ -76,6 +76,15 @@ class Settings:
     default_input: str = "voice"
     default_reply: str = "spoken"
 
+    # For the cost estimate on the parent page only (nothing is charged here).
+    # Claude: US dollars per million tokens (Haiku 5.5 list prices). Cache reads
+    # cost 0.1x and cache writes 1.25x the input price.
+    claude_price_input: float = 0.10
+    claude_price_output: float = 0.50
+    # ElevenLabs: US dollars per 1,000 characters of speech; depends on your plan.
+    # 0 = show only the character count.
+    tts_price_per_1k_chars: float = 0.0
+
     logs_dir: Path = field(default_factory=lambda: ROOT / "logs")
     cache_dir: Path = field(default_factory=lambda: ROOT / "cache")
     prompts_dir: Path = PROMPTS_DIR
@@ -117,6 +126,9 @@ class Settings:
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             default_input=_choice(e("DEFAULT_INPUT"), ("voice", "text"), "voice"),
             default_reply=_choice(e("DEFAULT_REPLY"), ("spoken", "text"), "spoken"),
+            claude_price_input=_float(e("CLAUDE_PRICE_INPUT")) or 0.10,
+            claude_price_output=_float(e("CLAUDE_PRICE_OUTPUT")) or 0.50,
+            tts_price_per_1k_chars=_float(e("TTS_PRICE_PER_1K_CHARS")) or 0.0,
         )
 
 

@@ -75,14 +75,17 @@ Open <http://localhost:8000>.
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
 | `DEFAULT_INPUT` / `DEFAULT_REPLY` | `voice` / `spoken` | Starting mode. A browser remembers its own choice after that. |
+| `CLAUDE_PRICE_INPUT` / `CLAUDE_PRICE_OUTPUT` | `0.10` / `0.50` | US dollars per million tokens, for the cost estimate on `/parent` (Haiku 5.5 prices). |
+| `TTS_PRICE_PER_1K_CHARS` | – | US dollars per 1,000 characters of speech on your ElevenLabs plan. Empty = the parent page shows only the character count. |
 
 ## Using it
 
+- **Hear it again:** the speaker button on an answer replays it, and the **R** key replays the newest answer. In *Text only* mode the button reads the answer aloud on request, so speech only costs something when a child wants to hear it.
 - **Talk:** hold the big button or the space bar, speak, then let go. The button's label and Bublina's face show what is happening: listening (ripples, raised brows), thinking (thought dots) and speaking (moving mouth). Pressing again while it speaks stops the speech.
 - **Greeting:** Bublina's first chat line says hello for the time of day. It only lives in the page: it isn't sent to Claude and doesn't count as a turn.
 - **Gear icon ⚙︎** (top right): *Input* Voice/Text, *Reply* Spoken/Text only, and *Sky* Live/Always night. Every input and reply combination works and they all share the same history, safety checks, limit and log.
 - **↺ New conversation** clears what Bublina remembers.
-- **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took.
+- **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took. A box on top sums up the day: turns, blocked questions, which tools were used, Claude tokens (and how much came from the prompt cache), characters of speech, and roughly what the day cost.
 
 ## The sky
 
@@ -100,6 +103,8 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
 - **Calculator** (`calculate`): `+ - * / // % **`, parentheses, `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, plus:
   - `random(a, b)`: a random whole number for dice, coin flips and games.
   - `days_until(day, month)`: days to the next birthday, Christmas and so on.
+  - `convert(value, "from", "to")`: units from school: `mm cm dm m km`, `mg g dkg kg q t`, `ml cl dl l hl cm3 dm3 m3`, `mm2 cm2 dm2 m2 a ha km2`, `s min h day week`, and temperatures `C F K`.
+  - `is_prime(n)`, `gcd(a, b)`, `lcm(a, b)` and `times_table(n)` for homework and for practising the times tables.
 
   It parses the expression itself and never uses Python's `eval`, so only arithmetic can run.
 - **Weather** (`get_weather`): the current weather and the forecast for today, tomorrow and the day after, for the one town set in `.env`. It uses [Open-Meteo](https://open-meteo.com), which is free for non-commercial use and needs no API key. Only the town's coordinates are sent. Answers are cached for 15 minutes. If the service is down or slow (over 4 s), Bublina says she can't find out right now.
@@ -109,6 +114,11 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - It is free and needs no key. Answers are cached for a day. If Wikipedia is down or slow (over 5 s for the whole lookup), Bublina says she can't find out right now.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
+
+## Keeping costs down
+
+- **Prompt caching:** the tool definitions and the system prompt are the same on every request, so they are sent with a cache marker. Claude then reads them from its cache at a tenth of the price (the cache lasts five minutes after the last use). The date line changes every minute, so it comes after the marker. In a turn that uses tools, the follow-up request also reuses everything before it. The parent page shows how much was read from the cache.
+- **Spoken replies are cached:** every reply's audio is kept in `cache/tts/`, keyed by voice, model, language and text. A joke, riddle or fixed answer said again, or a read-aloud replay, costs no ElevenLabs characters. The newest 500 files are kept.
 
 ## Changing the prompt and the blocklist
 
@@ -120,7 +130,7 @@ Claude may use tools at most twice per turn. Each use adds a second Claude call,
 
 ## Logs and privacy
 
-Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, and any `tools` Claude used (name, input, result). Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
+Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, any `tools` Claude used (name, input, result), Claude's token `usage`, and `tts_chars` (characters sent to ElevenLabs; missing when the audio came from the cache). A read-aloud request is logged too, with `input_mode` `read_aloud`; it never counts toward the limit. Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
 
 The console prints how long each step took:
 
