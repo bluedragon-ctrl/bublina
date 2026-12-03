@@ -1,7 +1,7 @@
 // Start-up, talk state, settings, audio, recording and sending questions.
 import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
-import { addBubble, removeBubble, clearChat, addToolCard, addReplay, updateGameCard } from "./chat.js";
+import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
 import { openGame } from "./game.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
 import { playTune, stopMusic, unlockMusic, preloadMusic } from "./music.js";
@@ -207,7 +207,7 @@ async function handleResponse(res, pendingBubble) {
   const game = calls.find((c) => c.game && c.game.status === "playing");
   if (game && state === "idle") {
     const lang = data.language || t.lang;
-    openGame(game.game, t, { onChange: (g) => updateGameCard(g, t), onEnd: () => endGame(lang) });
+    openGame(game.game, t, { onEnd: () => endGame(lang) });
   }
 }
 

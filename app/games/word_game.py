@@ -97,9 +97,12 @@ class WordGame(Game):
         return {"hint": self.hint, "letters": len(self.word)}
 
     def started(self) -> str:
+        # Models often miscount letters, so Bublina is given the number to say.
         return (f"The game window opens on the child's screen after you speak: "
-                f"{len(self.word)} empty boxes and the hint. The child plays alone; you'll get "
-                "a note with the result when it closes.")
+                f"{len(self.word)} empty boxes and the hint. The word has exactly "
+                f"{len(self.word)} letters: if you mention how many, say {len(self.word)}, "
+                "don't count them yourself. The child plays alone; you'll get a note with the "
+                "result when it closes.")
 
     def result(self) -> str:
         misses = len(self.wrong)

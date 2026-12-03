@@ -12,10 +12,7 @@ export const UI = {
                 convert: "Převod jednotek", get_weather: "Počasí", lookup_encyclopedia: "Encyklopedie", draw_picture: "Kreslení", play_music: "Hudba", play: "Přehrát písničku", play_sound: "Zvuky", word_game: "Hádání slov", playSound: "Přehrát zvuk", reveal: "Ukázat, co to bylo", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
                 randomMain: (a, b, r) => `Náhodné číslo od ${a} do ${b}: ${r}`,
                 daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
-                whyTitle: "Co je nástroj?",
-                why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
-                     "přesně, počasí zjistí, jak je venku, encyklopedie najde, co se o věci ví, kreslení nakreslí obrázek, hudba zahraje písničku na klavír, zvuky přehrají, jak dělá třeba kravička, a hádání slov otevře okénko s hrou a hlídá tajné slovo. Bez nástroje by Bublina jen odhadovala. " +
-                     "Velké chatboty to dělají úplně stejně!" },
+                details: "Ukázat, jak Bublina nástroj zavolala" },
         // Games in a window (game.js), and each game's own texts.
         game: { stop: "Konec hry", done: "Hotovo", result: { won: "Hurá, máš to! 🎉", lost: "Tentokrát to nevyšlo…" } },
         wordGame: { won: "Uhodnuto! 🎉", hint: (h) => `Nápověda: ${h}`, wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}` } },
@@ -30,10 +27,7 @@ export const UI = {
                 convert: "Unit converter", get_weather: "Weather", lookup_encyclopedia: "Encyclopedia", draw_picture: "Drawing", play_music: "Music", play: "Play the tune", play_sound: "Sounds", word_game: "Word game", playSound: "Play the sound", reveal: "Show what it was", other: "Tool", failed: "The tool couldn't do this one.",
                 randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
-                whyTitle: "What is a tool?",
-                why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
-                     "right, the weather tool checks what it's like outside, the encyclopedia looks things up, the drawing tool draws pictures, the music tool plays tunes on the piano, the sound tool plays sounds like a cow mooing, and the word game opens a game window and keeps the secret word. Without tools Bublina could " +
-                     "only guess. Big chatbots work the same way!" },
+                details: "Show how Bublina called the tool" },
         game: { stop: "Stop the game", done: "Done", result: { won: "Hooray, you did it! 🎉", lost: "Not this time…" } },
         wordGame: { won: "You got it! 🎉", hint: (h) => `Hint: ${h}`, wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}` } },
 };
