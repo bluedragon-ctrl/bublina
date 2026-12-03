@@ -133,10 +133,13 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 
 /* the word game (games/word_game.js): letter boxes, bubbles, keyboard */
 .word-game { margin: .35rem 0 .2rem; }
-.wg-board { display: flex; flex-wrap: wrap; gap: .3rem; }
-.wg-board span { width: 2.1em; height: 2.5em; display: grid; place-items: center; background: #fff;
-                 border-bottom: 4px solid #a8790f; border-radius: .45rem; font-size: clamp(1.1rem, 3.2vw, 1.4rem);
-                 font-weight: 700; }
+/* The whole word stays on one line (up to 12 letters): the boxes shrink to fit
+   the width (--n = number of letters, set by the page) instead of wrapping. */
+.wg-board { --n: 5; --box: 2.4rem; --gap: .3rem; container-type: inline-size; display: grid;
+            grid-template-columns: repeat(var(--n), minmax(0, var(--box))); gap: var(--gap); }
+.wg-board span { aspect-ratio: 5 / 6; display: grid; place-items: center; background: #fff;
+                 border-bottom: 4px solid #a8790f; border-radius: .45rem; font-weight: 700; line-height: 1;
+                 font-size: min(calc(var(--box) * .6), calc((100cqw - (var(--n) - 1) * var(--gap)) / var(--n) * .7)); }
 .wg-board span.new { background: #bbf7d0; animation: pop .35s ease-out; }
 .wg-board span.missed { color: #c2410c; }
 .word-game.won .wg-board span { background: #bbf7d0; }
@@ -148,8 +151,13 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
                         100% { transform: scale(1.6); opacity: 0; } }
 .wg-wrong { min-height: 1.3em; font-size: 1rem; font-weight: 700; color: #b45309; }
 .game-window .word-game { margin: .6rem 0 .3rem; }
-.game-window .wg-board { justify-content: center; gap: .4rem; }
-.game-window .wg-board span { font-size: clamp(1.5rem, 6vw, 2.3rem); }
+.game-window .wg-board { --box: 4rem; --gap: .4rem; justify-content: center; }
+@media (max-width: 520px) {
+  .game-window { padding: .5rem; }
+  .gw-panel { padding: .8rem .6rem 1rem; }
+  .game-window .wg-board, .wg-board { --gap: .2rem; }
+  .wg-board span { border-bottom-width: 3px; border-radius: .3rem; }
+}
 .game-window .wg-bubbles { justify-content: center; }
 .game-window .wg-bubbles .b { width: clamp(34px, 8vw, 46px); height: clamp(34px, 8vw, 46px); }
 .game-window .wg-wrong { text-align: center; }

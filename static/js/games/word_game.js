@@ -18,6 +18,7 @@ function drawBoard(box, game, t) {
 
   const board = document.createElement("div");
   board.className = "wg-board";
+  board.style.setProperty("--n", Math.max((game.board || []).length, 1));  // one row, see base.css
   (game.board || []).forEach((ch, i) => {
     const cell = document.createElement("span");
     const shown = ch || (game.word ? game.word[i] : "");
