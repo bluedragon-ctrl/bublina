@@ -8,12 +8,12 @@ export const UI = {
         greeting: { dawn: "Dobré ráno! Na co se chceš zeptat?", day: "Ahoj! Na co se chceš zeptat?",
                     dusk: "Dobrý večer! Na co se chceš zeptat?", night: "Dobrý večer! Na co se chceš zeptat?" },
         tool: { used: "použila nástroj", calculate: "Kalkulačka", random: "Náhoda", days: "Kalendář",
-                get_weather: "Počasí", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
+                get_weather: "Počasí", lookup_encyclopedia: "Encyklopedie", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
                 randomMain: (a, b, r) => `Náhodné číslo od ${a} do ${b}: ${r}`,
                 daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
                 whyTitle: "Co je nástroj?",
                 why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
-                     "přesně a počasí zjistí, jak je venku. Bez nástroje by Bublina jen odhadovala. " +
+                     "přesně, počasí zjistí, jak je venku, a encyklopedie najde, co se o věci ví. Bez nástroje by Bublina jen odhadovala. " +
                      "Velké chatboty to dělají úplně stejně!" } },
   en: { talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…",
         oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
@@ -22,11 +22,11 @@ export const UI = {
         greeting: { dawn: "Good morning! What do you want to ask?", day: "Hi! What do you want to ask?",
                     dusk: "Good evening! What do you want to ask?", night: "Good evening! What do you want to ask?" },
         tool: { used: "used a tool", calculate: "Calculator", random: "Random number", days: "Calendar",
-                get_weather: "Weather", other: "Tool", failed: "The tool couldn't do this one.",
+                get_weather: "Weather", lookup_encyclopedia: "Encyclopedia", other: "Tool", failed: "The tool couldn't do this one.",
                 randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 whyTitle: "What is a tool?",
                 why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
-                     "right, and the weather tool checks what it's like outside. Without tools Bublina could " +
+                     "right, the weather tool checks what it's like outside, and the encyclopedia looks things up. Without tools Bublina could " +
                      "only guess. Big chatbots work the same way!" } },
 };

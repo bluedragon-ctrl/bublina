@@ -13,6 +13,8 @@ const TOOL_ICONS = {
   days: icon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
   get_weather: icon('<circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1"/>' +
                     '<path d="M9 20h8a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1.6A3.2 3.2 0 0 0 9 20z"/>'),
+  lookup_encyclopedia: icon('<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v16H5.5A1.5 1.5 0 0 0 4 20.5z"/>' +
+                            '<path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20v-3"/><path d="M8 7h8M8 11h6"/>'),
   other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
 };
 
@@ -65,6 +67,11 @@ function describeTool(call, t) {
     return { kind: "calculate", main: `${pretty(expr)} = ${call.result}` };
   }
   if (call.name === "get_weather") return { kind: "get_weather", main: call.result };
+  if (call.name === "lookup_encyclopedia") {
+    // First line: "Title (description)"; the rest: the article's first paragraph.
+    const [head, ...rest] = String(call.result || "").split("\n");
+    return { kind: "lookup_encyclopedia", main: head, text: rest.join(" ").trim(), hideResult: true };
+  }
   return { kind: "other", main: call.result };
 }
 
@@ -98,14 +105,20 @@ export function addToolCard(call, t, assistantName) {
   main.className = "tool-main";
   main.textContent = call.ok === false ? t.tool.failed : info.main;
 
+  const text = document.createElement("div");
+  text.className = "tool-text";
+  if (call.ok !== false && info.text) text.textContent = info.text;
+
   const code = document.createElement("code");
   code.className = "tool-call";
   const args = Object.entries(call.input || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
-  // When the friendly line already is the result, don't print it twice.
-  const shown = call.ok !== false && info.main === call.result;
+  // When the friendly lines already show the result, don't print it twice.
+  const shown = call.ok !== false && (info.hideResult || info.main === call.result);
   code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
 
-  card.append(head, why, main, code);
+  card.append(head, why, main);
+  if (text.textContent) card.append(text);
+  card.append(code);
   row.append(card);
   chat.appendChild(row);
   fadeOld();

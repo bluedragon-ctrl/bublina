@@ -88,6 +88,8 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 .tool-head .icon { display: inline-grid; place-items: center; }
 .tool-head .icon svg { width: 22px; height: 22px; }
 .tool-main { font-size: clamp(1.2rem, 3.2vw, 1.45rem); font-weight: 700; margin: .15rem 0; }
+.tool-text { margin: .1rem 0 .35rem; font-size: 1rem; font-weight: 500; line-height: 1.35;
+             max-height: 8.2em; overflow-y: auto; }
 .tool-call { display: block; font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
              font-size: .8rem; color: #5f5a7a; word-break: break-word; }
 .tool-why-btn { margin-left: auto; flex: none; width: 30px; height: 30px; border-radius: 50%; border: none;

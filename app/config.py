@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = ROOT / "prompts"
+# Wikipedia asks every program to say who it is: https://meta.wikimedia.org/wiki/User-Agent_policy
+DEFAULT_WIKIPEDIA_USER_AGENT = "Bublina/1.0 (children's voice assistant)"
 
 
 def _bool(value: str | None, default: bool) -> bool:
@@ -65,6 +67,9 @@ class Settings:
     weather_latitude: float | None = None
     weather_longitude: float | None = None
 
+    encyclopedia_enabled: bool = True
+    wikipedia_user_agent: str = DEFAULT_WIKIPEDIA_USER_AGENT
+
     parent_pin: str = ""
     log_retention_days: int = 0
 
@@ -105,6 +110,9 @@ class Settings:
             weather_place=(e("WEATHER_PLACE") or "").strip(),
             weather_latitude=_float(e("WEATHER_LATITUDE")),
             weather_longitude=_float(e("WEATHER_LONGITUDE")),
+            encyclopedia_enabled=_bool(e("ENCYCLOPEDIA"), True),
+            wikipedia_user_agent=(e("WIKIPEDIA_USER_AGENT") or "").strip()
+            or DEFAULT_WIKIPEDIA_USER_AGENT,
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             default_input=_choice(e("DEFAULT_INPUT"), ("voice", "text"), "voice"),

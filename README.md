@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather
+                                                    └───┘ calculator, weather, encyclopedia
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -70,6 +70,8 @@ Open <http://localhost:8000>.
 | `TIMEZONE` | `Europe/Prague` | Decides when "today" starts, for the limit and the logs. |
 | `WEATHER_PLACE` | – | Town name for the weather tool, e.g. `Praha`. |
 | `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | – | The town's coordinates. Leave them empty to turn the weather tool off. |
+| `ENCYCLOPEDIA` | `true` | Offer the Wikipedia tool (`false` turns it off). |
+| `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant)` | How Bublina introduces itself to Wikipedia. You may add a contact address. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
 | `DEFAULT_INPUT` / `DEFAULT_REPLY` | `voice` / `spoken` | Starting mode. A browser remembers its own choice after that. |
@@ -101,6 +103,10 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
 
   It parses the expression itself and never uses Python's `eval`, so only arithmetic can run.
 - **Weather** (`get_weather`): the current weather and the forecast for today, tomorrow and the day after, for the one town set in `.env`. It uses [Open-Meteo](https://open-meteo.com), which is free for non-commercial use and needs no API key. Only the town's coordinates are sent. Answers are cached for 15 minutes. If the service is down or slow (over 4 s), Bublina says she can't find out right now.
+- **Encyclopedia** (`lookup_encyclopedia`): for homework and facts. Claude searches for a topic in one to three words. The tool takes the best-matching article from [Czech Wikipedia](https://cs.wikipedia.org), or from [Simple English Wikipedia](https://simple.wikipedia.org) for English questions, and returns its title, short description and first paragraph (at most 1,500 characters). The card shows the article title and that paragraph, so a child can read more than Bublina says. Bublina explains it in her own words and says she looked it up.
+  - **Safety:** the search words, article titles and every sentence pass through the blocklist *before* Claude sees them. An unsuitable article is skipped (the next search hit is tried), and unsuitable sentences are dropped. Pages that list several meanings of a word are skipped too.
+  - **Privacy:** only Claude's short search words are sent, with the User-Agent from `.env`. No pictures are loaded.
+  - It is free and needs no key. Answers are cached for a day. If Wikipedia is down or slow (over 5 s for the whole lookup), Bublina says she can't find out right now.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
 
