@@ -1,7 +1,8 @@
 // Start-up, talk state, settings, audio, recording and sending questions.
 import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
-import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
+import { addBubble, removeBubble, clearChat, addToolCard, addReplay, updateGameCard } from "./chat.js";
+import { openGame } from "./game.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
 import { playTune, stopMusic, unlockMusic, preloadMusic } from "./music.js";
 import { playSounds, stopSounds, prepareSounds } from "./sounds.js";
@@ -184,8 +185,7 @@ async function handleResponse(res, pendingBubble) {
   for (const c of calls) if (c.sound) prepareSounds(c.sound.sounds);
   const toPlay = [];  // tunes and sounds, played after the answer in order
   for (const call of calls) {
-    const play = addToolCard(call, t, assistantName(),
-                             { lang: data.language || t.lang, player: media, onLetter: tapLetter });
+    const play = addToolCard(call, t, assistantName(), { lang: data.language || t.lang, player: media });
     if (play) toPlay.push(play);
     await sleep(TOOL_PAUSE_MS);
   }
@@ -203,12 +203,28 @@ async function handleResponse(res, pendingBubble) {
     if (state !== "idle") break;  // the child started something else
     await play();
   }
+  // A new word game opens its window once Bublina has said what it is.
+  const game = calls.find((c) => c.game && c.game.status === "playing");
+  if (game && state === "idle") {
+    const lang = data.language || t.lang;
+    openGame(game.game, t, { onChange: (g) => updateGameCard(g, t), onEnd: () => endGame(lang) });
+  }
 }
 
-// A letter tapped on the word game's keyboard is sent like a typed message.
-function tapLetter(letter) {
-  if (state === "thinking" || state === "listening") return;
-  sendText(t.game.letterMsg(letter));
+// The game window closed: Bublina hears how it went and says something about it.
+async function endGame(lang) {
+  if (state === "thinking") return;
+  stopSpeaking();
+  unlockAudio();
+  setState("thinking");
+  try {
+    const res = await fetch("/api/game/end", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ speak: effectiveMode().reply === "spoken", language: lang }),
+    });
+    if (res.status === 409) { setState("idle"); return; }  // nothing to report
+    await handleResponse(res, null);
+  } catch (e) { console.error(e); oops(null); }
 }
 
 function oops(pendingBubble) {

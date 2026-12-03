@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
+from . import wordgame
 from .config import ROOT, Settings
 from .sky import sky_state
 from .under_the_hood import render as render_under_the_hood
@@ -48,6 +49,15 @@ class NoCacheStaticFiles(StaticFiles):
 class ChatRequest(BaseModel):
     text: str = ""
     speak: bool = False
+
+
+class GuessRequest(BaseModel):
+    letter: str = ""
+
+
+class GameEndRequest(BaseModel):
+    speak: bool = False
+    language: str = ""
 
 
 class SpeakRequest(BaseModel):
@@ -167,6 +177,31 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         except Exception:
             log.exception("chat turn failed")
             return friendly_error(speak=speak)
+        return _result_json(result)
+
+    # The word game window: letters are checked without Claude (see wordgame.py).
+    @app.post("/api/game/guess")
+    def api_game_guess(body: GuessRequest, request: Request, response: Response):
+        try:
+            game = assistant.game_guess(session_id(request, response), body.letter[:4])
+        except wordgame.GameError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if game is None:
+            return JSONResponse({"error": "no game"}, status_code=409)
+        return {"game": game}
+
+    @app.post("/api/game/end")
+    def api_game_end(body: GameEndRequest, request: Request, response: Response):
+        sid = session_id(request, response)
+        speak = body.speak and settings.tts_available
+        language = body.language if body.language in ("cs", "en") else None
+        try:
+            result = assistant.game_end(sid, speak=speak, language=language)
+        except Exception:
+            log.exception("game end turn failed")
+            return friendly_error(speak=speak)
+        if result is None:
+            return JSONResponse({"error": "no game"}, status_code=409)
         return _result_json(result)
 
     @app.post("/api/voice")

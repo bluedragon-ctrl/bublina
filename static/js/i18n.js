@@ -14,10 +14,10 @@ export const UI = {
                 daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
                 whyTitle: "Co je nástroj?",
                 why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
-                     "přesně, počasí zjistí, jak je venku, encyklopedie najde, co se o věci ví, kreslení nakreslí obrázek, hudba zahraje písničku na klavír, zvuky přehrají, jak dělá třeba kravička, a hádání slov si pamatuje tajné slovo a hlídá, která písmena už padla. Bez nástroje by Bublina jen odhadovala. " +
+                     "přesně, počasí zjistí, jak je venku, encyklopedie najde, co se o věci ví, kreslení nakreslí obrázek, hudba zahraje písničku na klavír, zvuky přehrají, jak dělá třeba kravička, a hádání slov otevře okénko s hrou a hlídá tajné slovo. Bez nástroje by Bublina jen odhadovala. " +
                      "Velké chatboty to dělají úplně stejně!" },
-        game: { hint: (h) => `Nápověda: ${h}`, won: "Uhodnuto! 🎉", lost: "Bublinky došly…", givenUp: "Tohle bylo to slovo",
-                wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}`, letterMsg: (l) => `Písmeno ${l}` } },
+        game: { hint: (h) => `Nápověda: ${h}`, won: "Uhodnuto! 🎉", lost: "Bublinky došly…", stop: "Konec hry", done: "Hotovo",
+                wrong: "Vedle", bubbles: (n, m) => `Zbývá bublinek: ${n} z ${m}` } },
   en: { lang: "en", talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…", playing: "Playing…",
         oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
         newConv: "Again", newConvTitle: "New conversation", placeholder: "Type a question…", send: "Send",
@@ -31,8 +31,8 @@ export const UI = {
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 whyTitle: "What is a tool?",
                 why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
-                     "right, the weather tool checks what it's like outside, the encyclopedia looks things up, the drawing tool draws pictures, the music tool plays tunes on the piano, the sound tool plays sounds like a cow mooing, and the word game keeps the secret word and checks every letter. Without tools Bublina could " +
+                     "right, the weather tool checks what it's like outside, the encyclopedia looks things up, the drawing tool draws pictures, the music tool plays tunes on the piano, the sound tool plays sounds like a cow mooing, and the word game opens a game window and keeps the secret word. Without tools Bublina could " +
                      "only guess. Big chatbots work the same way!" },
-        game: { hint: (h) => `Hint: ${h}`, won: "You got it! 🎉", lost: "Out of bubbles…", givenUp: "This was the word",
-                wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}`, letterMsg: (l) => `Letter ${l}` } },
+        game: { hint: (h) => `Hint: ${h}`, won: "You got it! 🎉", lost: "Out of bubbles…", stop: "Stop the game", done: "Done",
+                wrong: "Not in it", bubbles: (n, m) => `Bubbles left: ${n} of ${m}` } },
 };

@@ -245,8 +245,7 @@ def think_full(
     "content": str}`` dicts, oldest first. It is not modified. Store
     ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     ``summary`` holds the memory notes about older turns (see ``summarize``).
-    ``game`` holds the conversation's word game: the word_game tool changes it,
-    and while a game is going on Claude is told how it stands.
+    ``game`` holds the conversation's word game: the word_game tool starts one.
     """
     s = settings or default_settings()
     game = game if game is not None else wordgame.Slot()
@@ -261,8 +260,6 @@ def think_full(
     ]
     if summary.strip():
         system.append({"type": "text", "text": SUMMARY_HEADER + summary.strip()})
-    if s.word_game_enabled and (line := game.prompt_line()):
-        system.append({"type": "text", "text": line})
     system.append({"type": "text", "text": tools.date_line(s)})
     tool_defs = tools.definitions(s)
     calls: list[tools.ToolCall] = []

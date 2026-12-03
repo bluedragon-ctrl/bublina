@@ -506,6 +506,32 @@ class Assistant:
         self._log(sid, input_mode, child_text, result, counted, speak, error)
         return result
 
+    def game_guess(self, sid: str, letter: str) -> dict | None:
+        """Check one letter of the session's word game. No Claude call, no turn.
+
+        Returns the board for the page, or None when no game is going on.
+        Raises wordgame.GameError for a bad letter.
+        """
+        game = self.sessions.game(sid).game
+        if game is None or game.finished:
+            return None
+        game.guess(letter)
+        return game.for_page()
+
+    def game_end(self, sid: str, *, speak: bool, language: str | None = None
+                 ) -> TurnResult | None:
+        """The game window closed: tell Claude how it went, so Bublina can comment.
+
+        A game still going on counts as given up. None when there is no game.
+        """
+        slot = self.sessions.game(sid)
+        game, slot.game = slot.game, None
+        if game is None:
+            return None
+        game.give_up()
+        return self.handle_text(sid, wordgame.result_note(game), speak=speak, input_mode="game",
+                                detected_language=language)
+
     def reset(self, sid: str) -> None:
         self.sessions.clear(sid)
 

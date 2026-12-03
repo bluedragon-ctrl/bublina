@@ -810,33 +810,25 @@ def definitions(settings: Settings) -> list[dict]:
         tools.append({
             "name": "word_game",
             "description": (
-                "A word-guessing game like hangman, but with bubbles: the screen shows a blank "
-                "box for every letter of a secret word and a row of bubbles. The child guesses "
-                "letters; right ones appear in the boxes, every wrong guess pops a bubble, and "
-                f"after {wordgame.BUBBLES} wrong guesses the game is lost. Use it when the child "
-                "wants to play hangman (šibenice), guess a word, or a letter game. "
-                "action 'start': you choose the secret word, one ordinary word in the child's "
-                f"language that a child knows ({wordgame.MIN_LETTERS} to "
-                f"{wordgame.MAX_LETTERS} letters; 4 to 6 for small children), plus a hint (a "
-                "category like 'zvíře', 'jídlo', 'v kuchyni'). Pick a different word each game. "
-                "action 'guess': whenever the child says a letter ('letter') or tries the whole "
-                "word ('word'), pass it on exactly; the tool checks it and keeps the score, so "
-                "never decide yourself whether a letter is in the word. Accents don't matter: "
-                "C also uncovers Č. action 'give_up': the child wants to stop or know the word."
+                "Opens a word-guessing game on the child's screen, like hangman (šibenice) but "
+                "with bubbles: a blank box for every letter of a secret word and "
+                f"{wordgame.BUBBLES} bubbles. The child plays alone by tapping letters; every "
+                "wrong letter pops a bubble. Use it when the child wants to play hangman, "
+                "šibenice, guess a word or a letter game. You choose the secret word: one "
+                "ordinary word in the child's language that a child knows "
+                f"({wordgame.MIN_LETTERS} to {wordgame.MAX_LETTERS} letters; 4 to 6 for small "
+                "children), and a hint (a category like 'zvíře', 'jídlo', 'v kuchyni'). Pick a "
+                "different word each game. When the game ends, you get a note with the result."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["start", "guess", "give_up"]},
-                    "word": {"type": "string",
-                             "description": "start: the secret word. guess: the child's guess "
-                                            "of the whole word."},
+                    "word": {"type": "string", "description": "The secret word."},
                     "hint": {"type": "string",
-                             "description": "start: a short category shown on the screen, in "
-                                            "the child's language."},
-                    "letter": {"type": "string", "description": "guess: one letter."},
+                             "description": "A short category shown on the screen, in the "
+                                            "child's language."},
                 },
-                "required": ["action"],
+                "required": ["word", "hint"],
             },
         })
     return tools
@@ -848,38 +840,18 @@ def word_game(tool_input: dict, slot: wordgame.Slot, settings: Settings
 
     The secret word never goes into the first two, so the card can't give it away.
     """
-    action = str(tool_input.get("action", ""))
     try:
-        if action == "start":
-            game = wordgame.new_game(tool_input.get("word"), tool_input.get("hint"))
-            if _blocklist(settings.prompts_dir / "blocklist.txt").find(
-                    f"{game.word} {game.hint}"):
-                raise ToolError("pick a different word")
-            slot.game = game
-            shown = {"action": "start", "hint": game.hint, "letters": len(game.word)}
-            hint = f" Hint on the screen: {game.hint}." if game.hint else ""
-            result = (f"The game has started: {len(game.word)} empty boxes and "
-                      f"{wordgame.BUBBLES} bubbles are on the screen.{hint} Ask the child for "
-                      "a first letter.")
-        elif action in ("guess", "give_up"):
-            game = slot.game
-            if game is None or game.finished:
-                raise ToolError("no word game is going on; start one first")
-            if action == "give_up":
-                shown, result = {"action": "give_up"}, game.give_up()
-            elif str(tool_input.get("letter") or "").strip():
-                result = game.guess_letter(tool_input.get("letter"))
-                shown = {"action": "guess", "letter": game.last.get("letter")}
-            elif str(tool_input.get("word") or "").strip():
-                result = game.guess_word(tool_input.get("word"))
-                shown = {"action": "guess", "word": game.last.get("word")}
-            else:
-                raise ToolError("give a letter or a word to guess")
-        else:
-            raise ToolError("action must be start, guess or give_up")
+        game = wordgame.new_game(tool_input.get("word"), tool_input.get("hint"))
     except wordgame.GameError as exc:
         raise ToolError(str(exc)) from None
-    return shown, game.for_page(), result
+    if _blocklist(settings.prompts_dir / "blocklist.txt").find(f"{game.word} {game.hint}"):
+        raise ToolError("pick a different word")
+    slot.game = game
+    shown = {"hint": game.hint, "letters": len(game.word)}
+    return (shown, game.for_page(),
+            f"The game window opens on the child's screen after you speak: {len(game.word)} "
+            "empty boxes and the hint. The child plays alone; you'll get a note with the "
+            "result when the game ends.")
 
 
 def play_music(tool_input: dict) -> tuple[dict, dict, str]:

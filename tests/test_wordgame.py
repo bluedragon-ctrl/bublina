@@ -12,39 +12,44 @@ def s():
 def test_letters_ignore_accents_and_uncover_every_copy():
     game = wordgame.new_game("kočka", "zvíře")
     assert game.board() == [None] * 5
-    assert "2 times" in game.guess_letter("k")
-    assert game.guess_letter("C").startswith("Yes")
-    assert game.board_text() == "K _ Č K _"
-    assert "already guessed" in game.guess_letter("č")
-    assert game.guessed == ["K", "C"]
+    game.guess("k")
+    game.guess("C")
+    assert game.board_text() == "K _ Č K _" and game.last == {"letter": "C", "hit": True}
+    game.guess("č")
+    assert game.last["repeat"] and game.guessed == ["K", "C"] and game.wrong == []
 
 
 def test_winning_and_losing():
     game = wordgame.new_game("pes")
-    for letter in "PE":
-        game.guess_letter(letter)
-    assert "PES" in game.guess_letter("s") and game.status == "won"
+    for letter in "PES":
+        game.guess(letter)
+    assert game.status == "won"
     with pytest.raises(wordgame.GameError):
-        game.guess_letter("a")
+        game.guess("a")
+    assert "guessed the word PES with 0 wrong guesses" in wordgame.result_note(game)
 
     game = wordgame.new_game("pes")
     for i, letter in enumerate("ABCDFGHI"):
         assert game.bubbles_left == wordgame.BUBBLES - i
-        result = game.guess_letter(letter)
-    assert game.status == "lost" and "PES" in result
+        game.guess(letter)
+    assert game.status == "lost" and "the word was PES" in wordgame.result_note(game)
     page = game.for_page()
     assert page["word"] == "PES" and page["board"] == [None, None, None]
 
 
-def test_word_guesses():
-    game = wordgame.new_game("Žirafa")
-    assert "No" in game.guess_word("slon") and game.wrong == ["SLON"]
-    assert game.guess_word("zirafa").startswith("Right") and game.status == "won"
+def test_giving_up():
+    game = wordgame.new_game("kočka")
+    game.guess("o")
+    game.guess("x")
+    game.give_up()
+    note = wordgame.result_note(game)
+    assert game.status == "given_up" and "closed the game" in note
+    assert "_ O _ _ _ with 1 wrong guess" in note
 
 
 def test_the_page_doesnt_get_the_word_while_playing():
     game = wordgame.new_game("kočka")
-    game.guess_letter("o")
+    game.guess("o")
     page = game.for_page()
     assert "word" not in page and page["board"] == [None, "O", None, None, None]
     assert "KOČKA" not in str(page)
@@ -59,27 +64,20 @@ def test_bad_words_are_refused(word):
 @pytest.mark.parametrize("letter", ["", "ab", "7", "?"])
 def test_bad_letters_are_refused(letter):
     with pytest.raises(wordgame.GameError):
-        wordgame.new_game("kočka").guess_letter(letter)
+        wordgame.new_game("kočka").guess(letter)
 
 
-def test_the_tool_keeps_the_word_off_the_card(s):
+def test_the_tool_starts_a_game_and_keeps_the_word_off_the_card(s):
     slot = wordgame.Slot()
-    call = tools.run("word_game", {"action": "start", "word": "Kočka", "hint": "zvíře"}, s, slot)
-    assert call.ok and call.input == {"action": "start", "hint": "zvíře", "letters": 5}
+    call = tools.run("word_game", {"word": "Kočka", "hint": "zvíře"}, s, slot)
+    assert call.ok and call.input == {"hint": "zvíře", "letters": 5}
     assert "KOČKA" not in f"{call.input} {call.result} {call.game}".upper()
-    assert slot.game.word == "KOČKA"
-    assert "KOČKA" in slot.prompt_line()
-
-    call = tools.run("word_game", {"action": "guess", "letter": "á"}, s, slot)
-    assert call.input == {"action": "guess", "letter": "A"} and call.game["board"][-1] == "A"
-    call = tools.run("word_game", {"action": "give_up"}, s, slot)
-    assert call.game["word"] == "KOČKA" and slot.prompt_line() is None
+    assert slot.game.word == "KOČKA" and call.game["status"] == "playing"
 
 
-def test_the_tool_refuses_moves_without_a_game_and_blocked_words(s):
+def test_the_tool_refuses_bad_and_blocked_words(s):
     slot = wordgame.Slot()
-    call = tools.run("word_game", {"action": "guess", "letter": "a"}, s, slot)
-    assert not call.ok and "start one" in call.result
+    assert not tools.run("word_game", {"word": "dvě slova"}, s, slot).ok
     blocked = tools._blocklist(PROMPTS_DIR / "blocklist.txt").entries[0].rstrip("*")
-    call = tools.run("word_game", {"action": "start", "word": blocked.replace(" ", "")}, s, slot)
+    call = tools.run("word_game", {"word": blocked.replace(" ", "")}, s, slot)
     assert not call.ok and slot.game is None

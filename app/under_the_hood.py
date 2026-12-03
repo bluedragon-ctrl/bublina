@@ -49,7 +49,8 @@ STOP_REASONS = {
 }
 
 MODES = {"text": "typed question", "voice": "spoken question", "read_aloud": "read-aloud button",
-         "memory": "memory notes (older turns shortened)"}
+         "memory": "memory notes (older turns shortened)",
+         "game": "word game result (sent by the game window)"}
 
 NO_CALLS = {
     "input": "The word filter on Bublina's server blocked the question, so nothing was "

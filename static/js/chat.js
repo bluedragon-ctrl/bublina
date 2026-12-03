@@ -1,6 +1,7 @@
 // The chat window: message rows, tool cards and replay buttons.
 
 import { noteName } from "./music.js";
+import { renderGame } from "./game.js";
 
 const chat = document.getElementById("chat");
 const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
@@ -48,7 +49,7 @@ export function removeBubble(bubble) {
 
 export function clearChat() {
   chat.innerHTML = "";
-  keyboard = null;
+  gameBox = null;
 }
 
 // Everything from the latest question on stays bright (question, tool cards, answer).
@@ -101,12 +102,8 @@ function describeTool(call, t) {
     return { kind: "play_sound", main: "", sound: call.sound, args, hideResult: true };
   }
   if (call.name === "word_game") {
-    const g = call.game || {};
-    let main = g.hint ? t.game.hint(g.hint) : "";
-    if (g.status === "won") main = t.game.won;
-    else if (g.status === "lost") main = t.game.lost;
-    else if (g.status === "given_up") main = t.game.givenUp;
-    return { kind: "word_game", main, game: call.game, hideResult: true };
+    const hint = (call.game || {}).hint;
+    return { kind: "word_game", main: hint ? t.game.hint(hint) : "", game: call.game, hideResult: true };
   }
   return { kind: "other", main: call.result };
 }
@@ -200,82 +197,14 @@ function addSounds(card, sound, t, lang, player) {
   return play;
 }
 
-// ---------------------------------------------------------------- word game
-// The board (a box per letter), the bubbles left (a wrong guess pops one) and,
-// on the newest card only, a keyboard to tap letters instead of saying them.
-const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
-const base = (ch) => ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-let keyboard = null;  // the newest game card's keyboard
-
-const BUBBLE_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="#ff8fb8" ' +
-  'fill-opacity=".85" stroke="#d63a78" stroke-width="2.5"/><ellipse cx="14" cy="13" rx="5" ry="3" ' +
-  'transform="rotate(-30 14 13)" fill="#fff" opacity=".85"/></svg>';
-const POPPED_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#c4a9b8" stroke-width="2.5" stroke-linecap="round">' +
-  '<path d="M20 8v6M20 26v6M8 20h6M26 20h6M11.5 11.5l4 4M24.5 24.5l4 4M28.5 11.5l-4 4M15.5 24.5l-4 4"/></g></svg>';
-
-function addGame(card, game, t, onLetter) {
-  const box = document.createElement("div");
-  box.className = `game ${game.status || "playing"}`;
-  const last = game.last || {};
-
-  const board = document.createElement("div");
-  board.className = "game-board";
-  (game.board || []).forEach((ch, i) => {
-    const cell = document.createElement("span");
-    const shown = ch || (game.word ? game.word[i] : "");
-    cell.textContent = shown || "";
-    if (!ch && shown) cell.classList.add("missed");  // revealed after a lost game
-    if (ch && last.letter && base(ch) === last.letter) cell.classList.add("new");
-    board.append(cell);
-  });
-  board.setAttribute("aria-label", (game.board || []).map((ch) => ch || "_").join(" "));
-
-  const bubbles = document.createElement("div");
-  bubbles.className = "game-bubbles";
-  bubbles.title = t.game.bubbles(game.bubbles, game.max);
-  const left = Number(game.bubbles) || 0;
-  const popNow = last.hit === false ? left : -1;  // the bubble this guess popped
-  for (let i = 0; i < (Number(game.max) || 0); i++) {
-    const b = document.createElement("span");
-    b.className = i < left ? "b" : i === popNow ? "b popped popping" : "b popped";
-    // The bubble that this guess popped bursts on top of its pop mark.
-    b.innerHTML = i < left ? BUBBLE_SVG : POPPED_SVG + (i === popNow ? BUBBLE_SVG : "");
-    bubbles.append(b);
-  }
-
-  box.append(board, bubbles);
-  if ((game.wrong || []).length) {
-    const wrong = document.createElement("div");
-    wrong.className = "game-wrong";
-    wrong.textContent = `${t.game.wrong}: ${game.wrong.join(", ")}`;
-    box.append(wrong);
-  }
-
-  if (keyboard) { keyboard.remove(); keyboard = null; }
-  if (game.status === "playing" && onLetter) {
-    const keys = document.createElement("div");
-    keys.className = "game-keys";
-    const guessed = new Set(game.guessed || []);
-    const wrong = new Set(game.wrong || []);
-    for (const L of LETTERS) {
-      const k = document.createElement("button");
-      k.type = "button";
-      k.textContent = L;
-      if (guessed.has(L)) {
-        k.disabled = true;
-        k.classList.add(wrong.has(L) ? "no" : "yes");
-      }
-      k.addEventListener("click", () => onLetter(L));
-      keys.append(k);
-    }
-    box.append(keys);
-    keyboard = keys;
-  }
-  card.append(box);
+// The word game's card shows the board too; it follows the game window.
+let gameBox = null;
+export function updateGameCard(game, t) {
+  if (gameBox && game) renderGame(gameBox, game, t);
 }
 
 // Returns a function that plays the card's tune or sounds, if it has any.
-export function addToolCard(call, t, assistantName, { lang = "cs", player = null, onLetter = null } = {}) {
+export function addToolCard(call, t, assistantName, { lang = "cs", player = null } = {}) {
   const row = document.createElement("div");
   row.className = "row tool";
   const card = document.createElement("div");
@@ -331,8 +260,9 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
   if (call.ok !== false && info.music && player) play = addMusic(card, info.music, t, lang, player);
   if (call.ok !== false && info.sound && player) play = addSounds(card, info.sound, t, lang, player);
   if (call.ok !== false && info.game) {
-    card.classList.add("gamecard");
-    addGame(card, info.game, t, onLetter);
+    gameBox = document.createElement("div");
+    renderGame(gameBox, info.game, t);
+    card.append(gameBox);
   }
   if (text.textContent) card.append(text);
   card.append(code);

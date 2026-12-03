@@ -468,6 +468,33 @@ def test_sounds_are_returned_and_logged(client, fake):
     assert _log_entries(client)[0]["tools"][0]["sound"] == sound
 
 
+
+def test_word_game_plays_without_claude_and_claude_comments_the_end(client, fake):
+    from app import wordgame
+    from app.tools import ToolCall
+    client.post("/api/chat", json={"text": "Šibenice"})
+    assert client.post("/api/game/guess", json={"letter": "a"}).status_code == 409  # no game yet
+    [slot] = {id(g): g for g in fake.games_seen}.values()
+    slot.game = wordgame.new_game("pes", "zvíře")
+    fake.tools = [ToolCall("word_game", {"hint": "zvíře", "letters": 3}, "opens", True, 1,
+                           game=slot.game.for_page())]
+
+    for letter in "PX":
+        r = client.post("/api/game/guess", json={"letter": letter})
+        assert r.status_code == 200
+    assert r.json()["game"]["board"] == ["P", None, None] and r.json()["game"]["bubbles"] == 7
+    assert client.post("/api/game/guess", json={"letter": "?!"}).status_code == 400
+    assert len(fake.think_calls) == 1  # guessing never calls Claude
+
+    fake.reply = "[caring] Skoro! Bylo to slovo pes. Další kolo?"
+    r = client.post("/api/game/end", json={"language": "cs"}).json()
+    assert r["reply"].startswith("Skoro")
+    history, note = fake.think_calls[-1]
+    assert "closed the game" in note and "PES" in note
+    assert _log_entries(client)[-1]["input_mode"] == "game"
+    assert client.post("/api/game/end", json={}).status_code == 409  # already reported
+
+
 def test_word_game_board_is_returned_and_the_game_belongs_to_the_session(client, fake):
     from app.tools import ToolCall
     board = {"hint": "zvíře", "board": [None, None, None], "bubbles": 8}

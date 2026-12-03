@@ -454,23 +454,13 @@ def test_drawing_can_be_turned_off(s):
     assert client.kwargs["max_tokens"] == 300
 
 
-def test_word_game_keeps_its_state_between_turns(s):
+
+def test_word_game_tool_starts_the_conversations_game(s):
     from app import wordgame
     slot = wordgame.Slot()
     client = ScriptedClient(
-        _msg(_tool_use("word_game", {"action": "start", "word": "kočka", "hint": "zvíře"}),
-             stop="tool_use"),
-        _msg(_text("[silly] Hádej první písmenko!")),
+        _msg(_tool_use("word_game", {"word": "kočka", "hint": "zvíře"}), stop="tool_use"),
+        _msg(_text("[silly] Hádej, je to zvíře!")),
     )
     reply = pipeline.think_full([], "Zahrajem šibenici", settings=s, client=client, game=slot)
-    assert reply.tools[0].game["board"] == [None] * 5
-    assert not any("KOČKA" in b["text"] for b in client.requests[0]["system"])
-
-    client = ScriptedClient(
-        _msg(_tool_use("word_game", {"action": "guess", "letter": "K"}), stop="tool_use"),
-        _msg(_text("[excited] Ano, dvakrát!")),
-    )
-    reply = pipeline.think_full([], "K", settings=s, client=client, game=slot)
-    # Claude only sees the text of earlier turns, so the game's state is in the prompt.
-    assert any("KOČKA" in b["text"] for b in client.requests[0]["system"])
-    assert reply.tools[0].game["board"] == ["K", None, None, "K", None]
+    assert reply.tools[0].game["board"] == [None] * 5 and slot.game.word == "KOČKA"
