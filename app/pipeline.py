@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import functools
 import re
+import time
 from dataclasses import dataclass, field
 
 import anthropic
 import httpx
 
-from . import tools
+from . import apitrace, tools
 from .config import Settings, load_summary_prompt, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_HEADERS = {"x-api-key": apitrace.HIDDEN_KEY, "anthropic-version": "2023-06-01",
+                     "content-type": "application/json"}
 TTS_OUTPUT_FORMAT = "mp3_22050_32"  # small and fast; plenty for a voice
 HTTP_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 
@@ -134,16 +138,24 @@ def transcribe_full(
         # Let the child switch to English (or Czech) without hurting accuracy.
         data["secondary_language_codes"] = [other]
 
+    url = f"{ELEVENLABS_BASE_URL}/v1/speech-to-text"
+    shown = {"headers": {"xi-api-key": apitrace.HIDDEN_KEY,
+                         "content-type": "multipart/form-data"},
+             "body": {**data, "file": f"<{filename}: {len(audio_bytes):,} bytes of recorded "
+                                      f"speech ({content_type})>"}}
+    t0 = time.perf_counter()
     try:
         resp = httpx.post(
-            f"{ELEVENLABS_BASE_URL}/v1/speech-to-text",
+            url,
             headers={"xi-api-key": s.elevenlabs_api_key},
             data=data,
             files={"file": (filename, audio_bytes, content_type)},
             timeout=HTTP_TIMEOUT,
         )
     except httpx.HTTPError as exc:
+        _record_http("ElevenLabs speech-to-text", url, shown, None, t0, error=repr(exc))
         raise PipelineError(f"speech-to-text request failed: {exc!r}") from exc
+    _record_http("ElevenLabs speech-to-text", url, shown, resp, t0)
     if resp.status_code != 200:
         raise PipelineError(
             f"speech-to-text HTTP {resp.status_code}: {resp.text[:500]}"
@@ -259,6 +271,8 @@ def think_full(
         for block in uses:
             call = tools.run(block.name, block.input, s)
             calls.append(call)
+            apitrace.note("tool", name=call.name, input=call.input, result=call.result,
+                          ok=call.ok, ms=call.ms)
             results.append({"type": "tool_result", "tool_use_id": block.id,
                             "content": call.result, "is_error": not call.ok})
         # Cache everything so far: the next round repeats it word for word.
@@ -355,14 +369,58 @@ def _without_cache_marks(messages: list[dict]) -> list[dict]:
 
 
 def _create(client: anthropic.Anthropic, request: dict):
+    # Copied before sending: later rounds build new lists, but keep this one exact.
+    sent = apitrace.jsonable(request) if apitrace.active() else None
+    t0 = time.perf_counter()
+
+    def trace(status, response, error=None):
+        if sent is not None:
+            apitrace.record(service="Claude (Anthropic)", method="POST", url=ANTHROPIC_URL,
+                            headers=ANTHROPIC_HEADERS, body=sent, status=status,
+                            response=response, ms=_since(t0), error=error)
+
     try:
-        return client.messages.create(**request)
-    except anthropic.RateLimitError as exc:
-        raise PipelineError(f"Claude rate limited: {exc}") from exc
+        response = client.messages.create(**request)
     except anthropic.APIStatusError as exc:
+        trace(exc.status_code, getattr(exc, "body", None), error=exc.message)
+        if isinstance(exc, anthropic.RateLimitError):
+            raise PipelineError(f"Claude rate limited: {exc}") from exc
         raise PipelineError(f"Claude HTTP {exc.status_code}: {exc.message}") from exc
     except anthropic.APIConnectionError as exc:
+        trace(None, None, error=str(exc))
         raise PipelineError(f"Claude connection error: {exc}") from exc
+    trace(200, response)
+    return response
+
+
+def _since(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)
+
+
+def _record_http(service: str, url: str, shown: dict, resp: httpx.Response | None,
+                 t0: float, error: str | None = None) -> None:
+    """Report an ElevenLabs call (``shown`` is the request without the key)."""
+    if not apitrace.active():
+        return
+    response = None
+    if resp is not None:
+        kind = resp.headers.get("content-type", "")
+        if kind.startswith("application/json"):
+            try:
+                response = resp.json()
+            except ValueError:
+                response = resp.text[:2000]
+        elif kind.startswith("audio/") or resp.status_code == 200 and not kind.startswith("text"):
+            seconds = len(resp.content) * 8 / 32_000  # mp3 at 32 kbit/s
+            response = (f"<{kind or 'audio'}: {len(resp.content):,} bytes, "
+                        f"about {seconds:.1f} s of speech>")
+        else:
+            response = resp.text[:2000]
+    apitrace.record(service=service, method="POST", url=url, headers=shown["headers"],
+                    body=shown["body"], status=resp.status_code if resp is not None else None,
+                    response=response, ms=_since(t0),
+                    response_headers={"content-type": resp.headers.get("content-type", "")}
+                    if resp is not None else None, error=error)
 
 
 # ---------------------------------------------------------------- TTS
@@ -382,16 +440,25 @@ def speak(
     body: dict[str, object] = {"text": text, "model_id": s.tts_model}
     if language:
         body["language_code"] = language
+    url = f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{s.elevenlabs_voice_id}"
+    shown = {"headers": {"xi-api-key": apitrace.HIDDEN_KEY, "accept": "audio/mpeg",
+                         "content-type": "application/json"},
+             "body": body}
+    t0 = time.perf_counter()
     try:
         resp = httpx.post(
-            f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{s.elevenlabs_voice_id}",
+            url,
             params={"output_format": TTS_OUTPUT_FORMAT},
             headers={"xi-api-key": s.elevenlabs_api_key, "accept": "audio/mpeg"},
             json=body,
             timeout=HTTP_TIMEOUT,
         )
     except httpx.HTTPError as exc:
+        _record_http("ElevenLabs text-to-speech", f"{url}?output_format={TTS_OUTPUT_FORMAT}",
+                     shown, None, t0, error=repr(exc))
         raise PipelineError(f"text-to-speech request failed: {exc!r}") from exc
+    _record_http("ElevenLabs text-to-speech", f"{url}?output_format={TTS_OUTPUT_FORMAT}",
+                 shown, resp, t0)
     if resp.status_code != 200:
         raise PipelineError(f"text-to-speech HTTP {resp.status_code}: {resp.text[:500]}")
     return resp.content

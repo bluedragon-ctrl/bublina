@@ -73,6 +73,9 @@ class Settings:
 
     parent_pin: str = ""
     log_retention_days: int = 0
+    # How many recent turns keep their full API calls (in memory) for the
+    # "Under the hood" parent page. 0 = off.
+    api_trace_turns: int = 20
 
     default_input: str = "voice"
     default_reply: str = "spoken"
@@ -126,6 +129,7 @@ class Settings:
             or DEFAULT_WIKIPEDIA_USER_AGENT,
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
+            api_trace_turns=_int(e("API_TRACE_TURNS"), 20),
             default_input=_choice(e("DEFAULT_INPUT"), ("voice", "text"), "voice"),
             default_reply=_choice(e("DEFAULT_REPLY"), ("spoken", "text"), "spoken"),
             claude_price_input=_float(e("CLAUDE_PRICE_INPUT")) or 0.10,
