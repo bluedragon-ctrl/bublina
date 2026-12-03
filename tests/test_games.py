@@ -111,3 +111,11 @@ def test_bad_words_are_refused(word):
 def test_bad_letters_are_refused(letter):
     with pytest.raises(games.GameError):
         WordGame("kočka").move({"letter": letter})
+
+
+def test_long_words_and_the_letter_count_for_claude(s):
+    slot = games.Slot()
+    call = tools.run("word_game", {"word": "čokoládovník", "hint": "jídlo"}, s, slot)
+    assert call.ok and call.input["letters"] == 12 and len(call.game["board"]) == 12
+    assert "exactly 12 letters" in call.result
+    assert not tools.run("word_game", {"word": "a" * 13}, s, slot).ok
