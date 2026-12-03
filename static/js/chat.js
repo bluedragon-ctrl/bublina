@@ -1,5 +1,7 @@
 // The chat window: message rows, tool cards and replay buttons.
 
+import { noteName } from "./music.js";
+
 const chat = document.getElementById("chat");
 const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
   'stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
@@ -16,6 +18,7 @@ const TOOL_ICONS = {
                     '<path d="M9 20h8a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1.6A3.2 3.2 0 0 0 9 20z"/>'),
   lookup_encyclopedia: icon('<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v16H5.5A1.5 1.5 0 0 0 4 20.5z"/>' +
                             '<path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20v-3"/><path d="M8 7h8M8 11h6"/>'),
+  play_music: icon('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
   draw_picture: icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
 };
@@ -80,10 +83,60 @@ function describeTool(call, t) {
     const title = String(input.title || "").trim();
     return { kind: "draw_picture", main: title && title !== "?" ? title : "", picture: call.picture, hideResult: true };
   }
+  if (call.name === "play_music") {
+    const title = String(input.title || "").trim();
+    const secret = title === "?";
+    // In a guessing game the song's id would give the answer away.
+    const args = secret && input.song ? { ...input, song: "?" } : input;
+    return { kind: "play_music", main: secret ? "" : title, music: call.music, args, hideResult: true };
+  }
   return { kind: "other", main: call.result };
 }
 
-export function addToolCard(call, t, assistantName) {
+const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+
+// The tune's notes, named the way the child learns them, light up as they play.
+function addMusic(card, tune, t, lang, player) {
+  const box = document.createElement("div");
+  box.className = "tool-music";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "tool-play";
+  btn.title = t.tool.play;
+  btn.setAttribute("aria-label", t.tool.play);
+  btn.innerHTML = PLAY_ICON;
+  const notes = document.createElement("div");
+  notes.className = "tool-notes";
+  const spans = (tune.notes || []).map(([midi]) => {
+    const span = document.createElement("span");
+    span.textContent = Number.isInteger(midi) ? noteName(midi, lang) : "·";
+    notes.append(span);
+    return span;
+  });
+  let lit = null;
+  const onNote = (i) => {
+    if (lit) lit.classList.remove("on");
+    lit = spans[i] || null;
+    if (lit) lit.classList.add("on");
+    if (i < 0) { btn.innerHTML = PLAY_ICON; btn.classList.remove("playing"); }
+  };
+  const play = () => {
+    btn.innerHTML = STOP_ICON;
+    btn.classList.add("playing");
+    return player.play(tune, onNote);
+  };
+  btn.addEventListener("click", () => {
+    if (btn.classList.contains("playing")) player.stop();
+    else play();
+  });
+  box.append(btn, notes);
+  card.append(box);
+  return play;
+}
+
+// Returns a function that plays the card's tune, if it has one.
+export function addToolCard(call, t, assistantName, { lang = "cs", player = null } = {}) {
   const row = document.createElement("div");
   row.className = "row tool";
   const card = document.createElement("div");
@@ -119,7 +172,8 @@ export function addToolCard(call, t, assistantName) {
 
   const code = document.createElement("code");
   code.className = "tool-call";
-  const args = Object.entries(call.input || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+  const args = Object.entries(info.args || call.input || {})
+    .map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
   // When the friendly lines already show the result, don't print it twice.
   const shown = call.ok !== false && (info.hideResult || info.main === call.result);
   code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
@@ -134,12 +188,15 @@ export function addToolCard(call, t, assistantName) {
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(info.picture);
     card.append(img);
   }
+  let play = null;
+  if (call.ok !== false && info.music && player) play = addMusic(card, info.music, t, lang, player);
   if (text.textContent) card.append(text);
   card.append(code);
   row.append(card);
   chat.appendChild(row);
   fadeOld();
   chat.scrollTop = chat.scrollHeight;
+  return play;
 }
 
 export function addReplay(bubble, label, onClick) {

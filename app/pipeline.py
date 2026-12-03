@@ -42,14 +42,19 @@ EMOTIONS = ("neutral", "happy", "excited", "curious", "surprised", "silly", "car
 DEFAULT_EMOTION = "neutral"
 # Tool rounds per turn: each one is another Claude call while the child waits.
 MAX_TOOL_ROUNDS = 2
-# A picture is written as the drawing tool's input, inside the same reply budget,
-# so rounds that offer the drawing tool get this many tokens more. The spoken
+# A picture or a tune is written as the tool's input, inside the same reply
+# budget, so rounds that offer those tools get this many tokens more. The spoken
 # text is then capped in code instead (about REPLY_CHARS_PER_TOKEN per token).
 DRAWING_EXTRA_TOKENS = 1200
+MUSIC_EXTRA_TOKENS = 400
 REPLY_CHARS_PER_TOKEN = 3
 PICTURE_CUT_OFF_NOTE = (
     "Your picture was too big and got cut off, so it was not shown. Don't try again now: "
     "tell the child in one short sentence that the picture didn't work out this time."
+)
+TUNE_CUT_OFF_NOTE = (
+    "Your tune was too long and got cut off, so it was not played. Don't try again now: "
+    "tell the child in one short sentence that the tune didn't work out this time."
 )
 _EMOTION_TAG = re.compile(r"\[\s*([a-zA-Z_]+)\s*\]\s*")
 # Memory notes: short, so they cost little in every later request.
@@ -241,16 +246,18 @@ def think_full(
     calls: list[tools.ToolCall] = []
     usage: dict[str, int] = {}
 
-    can_draw = any(t["name"] == "draw_picture" for t in tool_defs)
+    offered = {t["name"] for t in tool_defs}
+    extra_tokens = max((DRAWING_EXTRA_TOKENS if "draw_picture" in offered else 0),
+                       (MUSIC_EXTRA_TOKENS if "play_music" in offered else 0))
     no_more_tools = False
     budget_raised = False
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         tools_offered = bool(tool_defs) and round_no < MAX_TOOL_ROUNDS and not no_more_tools
-        budget_raised = can_draw and tools_offered
+        budget_raised = bool(extra_tokens) and tools_offered
         request: dict = dict(
             model=s.claude_model,
-            max_tokens=s.max_reply_tokens + (DRAWING_EXTRA_TOKENS if budget_raised else 0),
+            max_tokens=s.max_reply_tokens + (extra_tokens if budget_raised else 0),
             system=system,
             messages=messages,
             # Short spoken answers: no thinking, low effort = lowest latency,
@@ -269,13 +276,15 @@ def think_full(
             raise ClaudeRefused(f"Claude refused: {getattr(response, 'stop_details', None)}")
         uses = [b for b in response.content if b.type == "tool_use"]
         if response.stop_reason == "max_tokens" and uses and round_no < MAX_TOOL_ROUNDS:
-            # A tool call (in practice: a picture) was cut off mid-way. Its input is
-            # incomplete, so it is not run; Claude just tells the child.
+            # A tool call (in practice: a picture or a tune) was cut off mid-way. Its
+            # input is incomplete, so it is not run; Claude just tells the child.
             for block in uses:
                 title = block.input.get("title", "") if isinstance(block.input, dict) else ""
                 calls.append(tools.ToolCall(name=block.name, input={"title": str(title)},
                                             result="error: cut off", ok=False))
-            messages = [*messages, {"role": "system", "content": PICTURE_CUT_OFF_NOTE}]
+            note = (TUNE_CUT_OFF_NOTE if uses[-1].name == "play_music"
+                    else PICTURE_CUT_OFF_NOTE)
+            messages = [*messages, {"role": "system", "content": note}]
             no_more_tools = True
             continue
         if response.stop_reason != "tool_use" or not uses:

@@ -5,7 +5,7 @@
   #face { width: min(38vw, 55vh, 360px); height: min(38vw, 55vh, 360px); }
   body.text-input #face { width: min(30vw, 42vh, 280px); height: min(30vw, 42vh, 280px); }
 }
-/* Two layers: body[data-state] (idle/listening/thinking/speaking) drives motion,
+/* Two layers: body[data-state] (idle/listening/thinking/speaking/playing) drives motion,
    body[data-emotion] (from Claude's tag) drives eyes, brows, cheeks and head tilt.
    #face[data-mouth] picks which mouth shape is visible (set from JS). */
 #face { overflow: visible; }
@@ -17,6 +17,8 @@
 #face .bubble-body { transform-box: view-box; transform-origin: 100px 102px; animation: wobble 6s ease-in-out infinite; }
 body[data-state="speaking"] #face .bubble-body { animation: wobble 1.2s ease-in-out infinite; }
 body[data-state="thinking"] #face .bubble-body { animation: wobble 2.5s ease-in-out infinite; }
+/* Swaying along while a tune plays. */
+body[data-state="playing"] #face .bubble-body { animation: wobble .8s ease-in-out infinite; }
 #face .blob { fill: var(--pink); }
 #face .rim { fill: none; stroke: #fff; stroke-width: 5; opacity: .9; }
 #face .rim-inner { fill: none; stroke: var(--pink-deep); stroke-width: 2; opacity: .45; }
