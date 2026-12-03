@@ -1,0 +1,372 @@
+"""Tools Claude can call: a calculator (with random numbers) and the weather.
+
+Plain functions with no web-framework imports. Each tool returns a short
+text result for Claude; a failure becomes a result with ``ok=False`` rather
+than an exception, so Claude can tell the child it doesn't know.
+"""
+from __future__ import annotations
+
+import ast
+import functools
+import math
+import operator
+import random
+import threading
+import time
+from dataclasses import asdict, dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from .config import Settings
+
+MAX_EXPRESSION_CHARS = 200
+MAX_INT_BITS = 400          # about 120 digits: plenty for school maths
+MAX_EXPONENT = 1000
+MAX_RANDOM_SPAN = 1_000_000_000
+
+WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+WEATHER_TIMEOUT = httpx.Timeout(4.0, connect=3.0)  # a child is waiting
+WEATHER_CACHE_SECONDS = 15 * 60
+WEATHER_DAYS = ("now", "today", "tomorrow", "day_after_tomorrow")
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+          "September", "October", "November", "December")
+
+
+@dataclass
+class ToolCall:
+    name: str
+    input: dict
+    result: str
+    ok: bool = True
+    ms: int = 0
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+class ToolError(Exception):
+    """A tool could not answer. The message goes back to Claude."""
+
+
+# ---------------------------------------------------------------- date and time
+
+
+def now_in(settings: Settings) -> datetime:
+    try:
+        return datetime.now(ZoneInfo(settings.timezone))
+    except Exception:  # unknown zone name: fall back to the machine's clock
+        return datetime.now().astimezone()
+
+
+def date_line(settings: Settings, now: datetime | None = None) -> str:
+    """One line for the system prompt, so Claude knows today's date and time."""
+    now = now or now_in(settings)
+    return (f"Right now it is {WEEKDAYS[now.weekday()]}, {now.day} {MONTHS[now.month - 1]} "
+            f"{now.year}, {now:%H:%M} local time ({settings.timezone}).")
+
+
+# ---------------------------------------------------------------- calculator
+
+_rng = random.Random()
+
+_BINARY = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+
+def _random(low, high):
+    if not (float(low).is_integer() and float(high).is_integer()):
+        raise ToolError("random() needs whole numbers")
+    low, high = int(low), int(high)
+    if low > high:
+        low, high = high, low
+    if high - low > MAX_RANDOM_SPAN:
+        raise ToolError("random() range is too big")
+    return _rng.randint(low, high)
+
+
+def _round(x, digits=0):
+    if not float(digits).is_integer():
+        raise ToolError("round() needs a whole number of digits")
+    return round(x, int(digits))
+
+
+def _days_until(today: date, day, month, year=None):
+    """Days from today to the next ``day``.``month`` (or to that exact date)."""
+    try:
+        if year is not None:
+            target = date(int(year), int(month), int(day))
+        else:
+            target = date(today.year, int(month), int(day))
+            if target < today:
+                target = date(today.year + 1, int(month), int(day))
+    except (ValueError, OverflowError):
+        raise ToolError("that date does not exist") from None
+    return (target - today).days
+
+
+_FUNCTIONS = {
+    "sqrt": math.sqrt, "abs": abs, "round": _round, "floor": math.floor, "ceil": math.ceil,
+    "min": min, "max": max, "random": _random, "days_until": _days_until,
+}
+_CONSTANTS = {"pi": math.pi}
+
+# Symbols children (and Czech schools) use, mapped to Python operators.
+_SYMBOLS = {"×": "*", "·": "*", "÷": "/", ":": "/", "^": "**", "−": "-", "–": "-"}
+
+
+def _check_size(value):
+    if isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
+        raise ToolError("the number is too big")
+    if isinstance(value, float) and math.isinf(value):
+        raise ToolError("the number is too big")
+    return value
+
+
+def _eval(node, today: date | None = None):
+    if isinstance(node, ast.Expression):
+        return _eval(node.body, today)
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return _check_size(node.value)
+    if isinstance(node, ast.Name) and node.id in _CONSTANTS:
+        return _CONSTANTS[node.id]
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        return _UNARY[type(node.op)](_eval(node.operand, today))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        left, right = _eval(node.left, today), _eval(node.right, today)
+        if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
+            raise ToolError("the exponent is too big")
+        try:
+            return _check_size(_BINARY[type(node.op)](left, right))
+        except ZeroDivisionError:
+            raise ToolError("division by zero") from None
+        except OverflowError:
+            raise ToolError("the number is too big") from None
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in _FUNCTIONS and not node.keywords):
+        args = [_eval(a, today) for a in node.args]
+        func = _FUNCTIONS[node.func.id]
+        if func is _days_until:
+            func = functools.partial(_days_until, today or date.today())
+        try:
+            return _check_size(func(*args))
+        except ToolError:
+            raise
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError(f"{node.func.id}(): {exc}") from None
+    raise ToolError("only numbers, + - * / // % ** ( ) and "
+                    f"{', '.join(_FUNCTIONS)} are allowed")
+
+
+def format_number(value) -> str:
+    if isinstance(value, complex):
+        raise ToolError("no real answer")
+    if isinstance(value, float):
+        if value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        return format(value, ".10g")
+    return str(value)
+
+
+def calculate(expression: str, today: date | None = None) -> str:
+    """Evaluate a maths expression safely (no eval(), only arithmetic)."""
+    expression = (expression or "").strip()
+    if not expression:
+        raise ToolError("empty expression")
+    if len(expression) > MAX_EXPRESSION_CHARS:
+        raise ToolError("expression is too long")
+    for symbol, replacement in _SYMBOLS.items():
+        expression = expression.replace(symbol, replacement)
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError:
+        raise ToolError("that is not a maths expression") from None
+    return format_number(_eval(tree, today))
+
+
+# ---------------------------------------------------------------- weather
+
+# WMO weather codes as used by Open-Meteo.
+_WEATHER_CODES = {
+    0: ("jasno", "clear sky"),
+    1: ("skoro jasno", "mainly clear"),
+    2: ("polojasno", "partly cloudy"),
+    3: ("zataženo", "overcast"),
+    45: ("mlha", "fog"), 48: ("mlha s námrazou", "freezing fog"),
+    51: ("slabé mrholení", "light drizzle"), 53: ("mrholení", "drizzle"),
+    55: ("silné mrholení", "heavy drizzle"),
+    56: ("mrznoucí mrholení", "freezing drizzle"), 57: ("mrznoucí mrholení", "freezing drizzle"),
+    61: ("slabý déšť", "light rain"), 63: ("déšť", "rain"), 65: ("silný déšť", "heavy rain"),
+    66: ("mrznoucí déšť", "freezing rain"), 67: ("mrznoucí déšť", "freezing rain"),
+    71: ("slabé sněžení", "light snow"), 73: ("sněžení", "snow"), 75: ("silné sněžení", "heavy snow"),
+    77: ("sněhová zrna", "snow grains"),
+    80: ("přeháňky", "rain showers"), 81: ("přeháňky", "rain showers"),
+    82: ("silné přeháňky", "heavy rain showers"),
+    85: ("sněhové přeháňky", "snow showers"), 86: ("silné sněhové přeháňky", "heavy snow showers"),
+    95: ("bouřka", "thunderstorm"), 96: ("bouřka s kroupami", "thunderstorm with hail"),
+    99: ("bouřka s kroupami", "thunderstorm with hail"),
+}
+_DAY_NAMES = {
+    "cs": {"now": "teď", "today": "dnes", "tomorrow": "zítra", "day_after_tomorrow": "pozítří"},
+    "en": {"now": "now", "today": "today", "tomorrow": "tomorrow",
+           "day_after_tomorrow": "the day after tomorrow"},
+}
+_cache: dict[tuple, tuple[float, dict]] = {}
+_cache_lock = threading.Lock()
+
+
+def weather_available(settings: Settings) -> bool:
+    return settings.weather_latitude is not None and settings.weather_longitude is not None
+
+
+def _describe(code, lang: str) -> str:
+    cs, en = _WEATHER_CODES.get(int(code) if code is not None else -1, ("neznámé počasí", "unknown"))
+    return cs if lang == "cs" else en
+
+
+def _fetch_forecast(settings: Settings) -> dict:
+    key = (settings.weather_latitude, settings.weather_longitude, settings.timezone)
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and time.monotonic() - hit[0] < WEATHER_CACHE_SECONDS:
+            return hit[1]
+    params = {
+        "latitude": settings.weather_latitude,
+        "longitude": settings.weather_longitude,
+        "current": "temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
+                 "precipitation_probability_max,wind_speed_10m_max",
+        "timezone": settings.timezone,
+        "forecast_days": 3,
+    }
+    try:
+        resp = httpx.get(WEATHER_URL, params=params, timeout=WEATHER_TIMEOUT)
+    except httpx.HTTPError as exc:
+        raise ToolError(f"weather service unreachable ({type(exc).__name__})") from None
+    if resp.status_code != 200:
+        raise ToolError(f"weather service error (HTTP {resp.status_code})")
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ToolError("weather service sent nonsense") from None
+    with _cache_lock:
+        _cache[key] = (time.monotonic(), data)
+    return data
+
+
+def _num(value) -> str:
+    return "?" if value is None else str(round(value))
+
+
+def get_weather(settings: Settings, day: str = "today") -> str:
+    if not weather_available(settings):
+        raise ToolError("weather is not set up")
+    if day not in WEATHER_DAYS:
+        day = "today"
+    lang = "cs" if settings.language == "cs" else "en"
+    data = _fetch_forecast(settings)
+    place = settings.weather_place or ("doma" if lang == "cs" else "home")
+    when = _DAY_NAMES[lang][day]
+
+    try:
+        if day == "now":
+            c = data["current"]
+            if lang == "cs":
+                return (f"{place}, {when}: {_describe(c.get('weather_code'), lang)}, "
+                        f"{_num(c.get('temperature_2m'))} °C (pocitově "
+                        f"{_num(c.get('apparent_temperature'))} °C), vítr "
+                        f"{_num(c.get('wind_speed_10m'))} km/h, srážky {c.get('precipitation', 0)} mm")
+            return (f"{place}, {when}: {_describe(c.get('weather_code'), lang)}, "
+                    f"{_num(c.get('temperature_2m'))} °C (feels like "
+                    f"{_num(c.get('apparent_temperature'))} °C), wind "
+                    f"{_num(c.get('wind_speed_10m'))} km/h, precipitation {c.get('precipitation', 0)} mm")
+
+        d = data["daily"]
+        i = {"today": 0, "tomorrow": 1, "day_after_tomorrow": 2}[day]
+        rain = d.get("precipitation_probability_max", [None] * 3)[i]
+        parts = (_describe(d["weather_code"][i], lang), _num(d["temperature_2m_min"][i]),
+                 _num(d["temperature_2m_max"][i]), _num(rain), _num(d["wind_speed_10m_max"][i]))
+    except (KeyError, IndexError, TypeError):
+        raise ToolError("weather service sent an unexpected answer") from None
+    if lang == "cs":
+        return (f"{place}, {when}: {parts[0]}, nejníž {parts[1]} °C, nejvýš {parts[2]} °C, "
+                f"šance na srážky {parts[3]} %, vítr až {parts[4]} km/h")
+    return (f"{place}, {when}: {parts[0]}, low {parts[1]} °C, high {parts[2]} °C, "
+            f"chance of rain or snow {parts[3]} %, wind up to {parts[4]} km/h")
+
+
+# ---------------------------------------------------------------- for Claude
+
+
+def definitions(settings: Settings) -> list[dict]:
+    """Tool definitions for the Messages API (weather only when it is set up)."""
+    tools = [{
+        "name": "calculate",
+        "description": (
+            "Exact calculator. Use it for any arithmetic beyond tiny sums you can do in your "
+            "head, and for every random number (dice, coin flips, picking a number in a game). "
+            "Write a Python-style expression with numbers, + - * / // (whole-number division) "
+            "% (remainder) ** (power) and parentheses. Functions: sqrt(x), abs(x), round(x, n), "
+            "floor(x), ceil(x), min(...), max(...), random(a, b) (a random whole number from a "
+            "to b, both included; a die is random(1, 6), a coin is random(1, 2)), "
+            "days_until(day, month) (days from today to the next such date, e.g. a birthday; "
+            "days_until(day, month, year) for an exact date). Use a dot for decimals. Examples: '347 * 28', '125 // 7', '125 % 7', '20 / 100 * 350', "
+            "'random(1, 6)', 'days_until(24, 12)'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"expression": {"type": "string", "description": "The expression."}},
+            "required": ["expression"],
+        },
+    }]
+    if weather_available(settings):
+        place = settings.weather_place or "the child's home town"
+        tools.append({
+            "name": "get_weather",
+            "description": (
+                f"Weather and forecast for {place}, where the child lives. Use it for any "
+                "question about the weather, the temperature, or what to wear outside. It only "
+                f"knows {place}: for other places, say you only know the weather at home."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {"day": {"type": "string", "enum": list(WEATHER_DAYS),
+                                       "description": "Which time: now, today, tomorrow or the "
+                                                      "day after tomorrow."}},
+                "required": ["day"],
+            },
+        })
+    return tools
+
+
+def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
+    """Run one tool. Never raises: failures come back with ``ok=False``."""
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    start = time.perf_counter()
+    try:
+        if name == "calculate":
+            result = calculate(str(tool_input.get("expression", "")), now_in(settings).date())
+        elif name == "get_weather":
+            result = get_weather(settings, str(tool_input.get("day", "today")))
+        else:
+            raise ToolError(f"unknown tool {name!r}")
+        ok = True
+    except ToolError as exc:
+        result, ok = f"error: {exc}", False
+    except Exception as exc:  # a bug in a tool must not break the turn
+        result, ok = f"error: {type(exc).__name__}", False
+    return ToolCall(name=name, input=dict(tool_input), result=result, ok=ok,
+                    ms=int((time.perf_counter() - start) * 1000))
+
+
+def clear_weather_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
+

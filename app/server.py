@@ -42,6 +42,10 @@ def _result_json(result: TurnResult) -> dict:
         "language": result.language,
         "emotion": result.emotion,
     }
+    if result.tools and not result.filtered:
+        # Shown to the child as "tool cards": how bigger chatbots work, too.
+        body["tools"] = [{k: call.get(k) for k in ("name", "input", "result", "ok")}
+                         for call in result.tools]
     if result.audio:
         body["audio_base64"] = base64.b64encode(result.audio).decode("ascii")
     return body
@@ -236,12 +240,18 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
         emotion = item.get("emotion")
         mood = f' <span class="muted">({e(str(emotion))})</span>' if emotion else ""
         timings = item.get("timings_ms") or {}
+        tools_html = "".join(
+            f'<br><span class="muted">🔧 {e(str(c.get("name")))}('
+            f'{e(", ".join(f"{k}={v!r}" for k, v in (c.get("input") or {}).items()))})'
+            f' → {e(str(c.get("result")))}</span>'
+            for c in item.get("tools") or [] if isinstance(c, dict)
+        )
         rows.append(
             f'<tr class="{"f" if filtered else ""}">'
             f'<td>{e(str(item.get("timestamp", ""))[11:19])}</td>'
             f'<td>{e(str(item.get("input_mode", "")))} → {e(str(item.get("reply_mode", "")))}</td>'
             f'<td>{e(str(item.get("child") or ""))}</td>'
-            f'<td>{e(str(item.get("reply") or ""))}{mood}</td>'
+            f'<td>{e(str(item.get("reply") or ""))}{mood}{tools_html}</td>'
             f'<td>{e(str(filtered or ""))}</td>'
             f'<td class="muted">{e(" ".join(f"{k}:{v}" for k, v in timings.items()))}</td></tr>'
         )

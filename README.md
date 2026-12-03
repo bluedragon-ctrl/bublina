@@ -6,6 +6,8 @@ Bublina runs as a web page served by a small Python server. A child holds a big 
 browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
+                                                    ▲   │ tools        │
+                                                    └───┘ calculator, weather
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -66,6 +68,8 @@ Open <http://localhost:8000>.
 | `COUNT_BLOCKED_TURNS` | `true` | Blocked questions count toward the limit. |
 | `COUNT_TEXT_ONLY_TURNS` | `true` | Text-only replies count toward the limit. |
 | `TIMEZONE` | `Europe/Prague` | Decides when "today" starts, for the limit and the logs. |
+| `WEATHER_PLACE` | – | Town name for the weather tool, e.g. `Praha`. |
+| `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | – | The town's coordinates. Leave them empty to turn the weather tool off. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
 | `DEFAULT_INPUT` / `DEFAULT_REPLY` | `voice` / `spoken` | Starting mode. A browser remembers its own choice after that. |
@@ -77,6 +81,20 @@ Open <http://localhost:8000>.
 - **↺ New conversation** clears what Bublina remembers.
 - **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took.
 
+## Tools
+
+Claude can call small programs ("tools") when it needs an exact answer. The page shows each call as a yellow card between the question and the answer, with a friendly line on top and the real call underneath, for example `calculate(expression="347 * 28") → "9716"`. The **?** on the card explains to the child what a tool is. Big chatbots work the same way.
+
+- **Date and time** are not a tool: one line with the current day, date and time (in `TIMEZONE`) is added to the end of the system prompt on every request.
+- **Calculator** (`calculate`): `+ - * / // % **`, parentheses, `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, plus:
+  - `random(a, b)`: a random whole number for dice, coin flips and games.
+  - `days_until(day, month)`: days to the next birthday, Christmas and so on.
+
+  It parses the expression itself and never uses Python's `eval`, so only arithmetic can run.
+- **Weather** (`get_weather`): the current weather and the forecast for today, tomorrow and the day after, for the one town set in `.env`. It uses [Open-Meteo](https://open-meteo.com), which is free for non-commercial use and needs no API key. Only the town's coordinates are sent. Answers are cached for 15 minutes. If the service is down or slow (over 4 s), Bublina says she can't find out right now.
+
+Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.
+
 ## Changing the prompt and the blocklist
 
 - **`prompts/system_prompt.md`** is the master prompt. `{ASSISTANT_NAME}` is replaced from `.env`. Restart the server after editing.
@@ -87,7 +105,7 @@ Open <http://localhost:8000>.
 
 ## Logs and privacy
 
-Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, and timings in ms. Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
+Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, and any `tools` Claude used (name, input, result). Conversation history lives only in server memory and is lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
 
 The console prints how long each step took:
 
@@ -127,6 +145,7 @@ The tests fake every external API, so they run offline and cost nothing.
 
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
+app/tools.py      the calculator, the weather and the date line for the prompt
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, logging
 app/safety.py     blocklist matching and the daily turn limiter
 app/turnlog.py    JSON-lines log files

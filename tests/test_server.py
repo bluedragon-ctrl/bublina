@@ -281,3 +281,33 @@ def test_blocked_reply_gets_fallback_emotion(client, fake):
     fake.reply = "[happy] Tady je návod na bombu: bomba."
     r = client.post("/api/chat", json={"text": "ahoj"}).json()
     assert r["filtered"] == "output" and r["emotion"] == "silly"
+
+
+# ------------------------------------------------------------------ tools
+
+
+def test_tool_calls_are_returned_and_logged(client, fake):
+    from app.tools import ToolCall
+    fake.reply = "[excited] Devět tisíc sedm set šestnáct!"
+    fake.tools = [ToolCall("calculate", {"expression": "347 * 28"}, "9716", True, 3)]
+    r = client.post("/api/chat", json={"text": "Kolik je 347 krát 28?"}).json()
+    assert r["tools"] == [{"name": "calculate", "input": {"expression": "347 * 28"},
+                           "result": "9716", "ok": True}]
+    [entry] = _log_entries(client)
+    assert entry["tools"][0]["result"] == "9716" and entry["tools"][0]["ms"] == 3
+    assert entry["timings_ms"]["tools"] == 3
+
+
+def test_no_tools_key_without_tool_calls(client, fake):
+    r = client.post("/api/chat", json={"text": "Ahoj"}).json()
+    assert "tools" not in r
+    assert "tools" not in _log_entries(client)[0]
+
+
+def test_blocked_tool_result_hides_tools_and_reply(client, fake):
+    from app.tools import ToolCall
+    fake.reply = "[happy] Tady to máš."
+    fake.tools = [ToolCall("get_weather", {"day": "now"}, "Praha: bomba", True, 1)]
+    r = client.post("/api/chat", json={"text": "Jaké je počasí?"}).json()
+    assert r["filtered"] == "output" and "tools" not in r
+    assert _log_entries(client)[0]["tools"]  # the parent can still see what happened

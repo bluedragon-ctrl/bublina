@@ -32,3 +32,11 @@ def test_parent_disabled_without_pin(make_client):
     assert "Set <code>PARENT_PIN</code>" in c.get("/parent").text
     c2 = make_client(parent_pin="change-me")
     assert c2.post("/parent/login", data={"pin": "change-me"}).status_code == 401
+
+
+def test_parent_sees_tool_calls(client, fake):
+    from app.tools import ToolCall
+    fake.tools = [ToolCall("calculate", {"expression": "6 * 7"}, "42", True, 1)]
+    client.post("/api/chat", json={"text": "Kolik je šest krát sedm?"})
+    r = client.post("/parent/login", data={"pin": "4321"})
+    assert "🔧 calculate(expression=&#x27;6 * 7&#x27;) → 42" in r.text

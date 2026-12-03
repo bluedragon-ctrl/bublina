@@ -29,6 +29,13 @@ def _int(value: str | None, default: int) -> int:
         return default
 
 
+def _float(value: str | None) -> float | None:
+    try:
+        return float(value.replace(",", ".")) if value and value.strip() else None
+    except ValueError:
+        return None
+
+
 def _choice(value: str | None, allowed: tuple[str, ...], default: str) -> str:
     value = (value or "").strip().lower()
     return value if value in allowed else default
@@ -53,6 +60,10 @@ class Settings:
     count_blocked_turns: bool = True
     count_text_only_turns: bool = True
     timezone: str = "Europe/Prague"
+
+    weather_place: str = ""
+    weather_latitude: float | None = None
+    weather_longitude: float | None = None
 
     parent_pin: str = ""
     log_retention_days: int = 0
@@ -91,6 +102,9 @@ class Settings:
             count_blocked_turns=_bool(e("COUNT_BLOCKED_TURNS"), True),
             count_text_only_turns=_bool(e("COUNT_TEXT_ONLY_TURNS"), True),
             timezone=e("TIMEZONE") or "Europe/Prague",
+            weather_place=(e("WEATHER_PLACE") or "").strip(),
+            weather_latitude=_float(e("WEATHER_LATITUDE")),
+            weather_longitude=_float(e("WEATHER_LONGITUDE")),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             default_input=_choice(e("DEFAULT_INPUT"), ("voice", "text"), "voice"),

@@ -40,6 +40,7 @@ class TurnResult:
     language: str = "cs"
     emotion: str = pipeline.DEFAULT_EMOTION
     timings_ms: dict[str, int] = field(default_factory=dict)
+    tools: list[dict] = field(default_factory=list)  # tools Claude used (shown on the page)
 
 
 @dataclass
@@ -158,6 +159,8 @@ class Assistant:
             "counted": counted,
             "timings_ms": result.timings_ms,
         }
+        if result.tools:
+            entry["tools"] = result.tools
         if error:
             entry["error"] = error
         try:
@@ -233,10 +236,12 @@ class Assistant:
 
         history = self.sessions.history(sid)
         filtered: str | None = None
+        tool_calls: list[dict] = []
         t0 = time.perf_counter()
         try:
             answer = pipeline.think_full(history, text, settings=self.settings)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
+            tool_calls = [call.as_dict() for call in answer.tools]
         except pipeline.ClaudeRefused as exc:
             log.warning("%s", exc)
             reply, filtered = self.line("fallback", lang), "refusal"
@@ -248,16 +253,21 @@ class Assistant:
             return self._finish_fixed(sid, input_mode, text, "error", "error", lang, speak,
                                       timings, error=str(exc))
         timings["claude"] = _ms(t0)
+        if tool_calls:
+            # Claude's time includes the tools; show both so slow ones stand out.
+            timings["tools"] = sum(int(c.get("ms", 0)) for c in tool_calls)
 
-        # Output filter.
-        if filtered is None and (hit := self.blocklist.find(reply)):
+        # Output filter (tool inputs and results are shown on the page too).
+        shown = " ".join([reply, *(f"{c['input']} {c['result']}" for c in tool_calls)])
+        if filtered is None and (hit := self.blocklist.find(shown)):
             log.warning("reply blocked (matched %r): %r", hit, reply)
             reply, filtered = self.line("fallback", lang), "output"
             raw, emotion = reply, LINE_EMOTIONS["fallback"]
 
         self.sessions.add_exchange(sid, text, raw)
         result = TurnResult(reply=reply, transcript=text, filtered=filtered,
-                            language=lang, emotion=emotion, timings_ms=timings)
+                            language=lang, emotion=emotion, timings_ms=timings,
+                            tools=tool_calls)
 
         error = None
         if speak:
