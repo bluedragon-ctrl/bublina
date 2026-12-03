@@ -225,6 +225,8 @@
   .tool-head { display: flex; align-items: center; gap: .45rem; font-size: 1rem; font-weight: 600; opacity: .8; }
   .tool-head .icon { font-size: 1.35rem; }
   .tool-main { font-size: clamp(1.2rem, 3.2vw, 1.5rem); font-weight: 600; margin: .15rem 0; }
+  .tool-text { margin: .1rem 0 .35rem; font-size: 1rem; font-weight: 500; line-height: 1.35;
+               max-height: 8.2em; overflow-y: auto; }
   .tool-call { display: block; font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
                font-size: .8rem; opacity: .6; word-break: break-word; }
   .tool-why-btn { margin-left: auto; flex: none; width: 28px; height: 28px; border-radius: 50%; border: none;
@@ -385,12 +387,12 @@
           status: { idle: "Ahoj! Na co se chceš zeptat?", listening: "Poslouchám tě…",
                     thinking: "Hmm, přemýšlím…", speaking: "Povídám…" },
           tool: { used: "použila nástroj", calculate: "Kalkulačka", random: "Náhoda", days: "Kalendář",
-                  get_weather: "Počasí", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
+                  get_weather: "Počasí", lookup_encyclopedia: "Encyklopedie", other: "Nástroj", failed: "Tohle nástroj nezvládl.",
                   randomMain: (a, b, r) => `Náhodné číslo od ${a} do ${b}: ${r}`,
                   daysMain: (d, m, r) => `Do ${d}. ${m}. zbývá dní: ${r}`,
                   whyTitle: "Co je nástroj?",
                   why: "Nástroj je malý program, který Bublině pomáhá. Kalkulačka spočítá příklad vždycky " +
-                       "přesně a počasí zjistí, jak je venku. Bez nástroje by Bublina jen odhadovala. " +
+                       "přesně, počasí zjistí, jak je venku, a encyklopedie najde, co se o věci ví. Bez nástroje by Bublina jen odhadovala. " +
                        "Velké chatboty to dělají úplně stejně!" } },
     en: { talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…",
           oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
@@ -399,12 +401,12 @@
           status: { idle: "Hi! What do you want to ask?", listening: "I'm listening…",
                     thinking: "Hmm, let me think…", speaking: "Talking…" },
           tool: { used: "used a tool", calculate: "Calculator", random: "Random number", days: "Calendar",
-                  get_weather: "Weather", other: "Tool", failed: "The tool couldn't do this one.",
+                  get_weather: "Weather", lookup_encyclopedia: "Encyclopedia", other: "Tool", failed: "The tool couldn't do this one.",
                   randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
                   daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                   whyTitle: "What is a tool?",
                   why: "A tool is a small program that helps Bublina. The calculator always gets sums exactly " +
-                       "right, and the weather tool checks what it's like outside. Without tools Bublina could " +
+                       "right, the weather tool checks what it's like outside, and the encyclopedia looks things up. Without tools Bublina could " +
                        "only guess. Big chatbots work the same way!" } },
   };
   const BOT_AVATAR = '<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="72" cy="90" r="16" fill="#fff"/>' +
@@ -413,7 +415,7 @@
   const REPLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
     'stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
   const KEEP_FRESH = 2;  // rows that stay fully visible when there is no question yet
-  const TOOL_ICONS = { calculate: "🧮", random: "🎲", days: "📅", get_weather: "🌤️", other: "🔧" };
+  const TOOL_ICONS = { calculate: "🧮", random: "🎲", days: "📅", get_weather: "🌤️", lookup_encyclopedia: "📖", other: "🔧" };
   const TOOL_PAUSE_MS = 600;  // time to notice each tool card before the answer appears
   let t = UI.cs;
   let config = { default_input: "voice", default_reply: "spoken", voice_available: true, speech_available: true };
@@ -515,6 +517,11 @@
       return { kind: "calculate", main: `${pretty(expr)} = ${call.result}` };
     }
     if (call.name === "get_weather") return { kind: "get_weather", main: call.result };
+    if (call.name === "lookup_encyclopedia") {
+      // First line: "Title (description)"; the rest: the article's first paragraph.
+      const [head, ...rest] = String(call.result || "").split("\n");
+      return { kind: "lookup_encyclopedia", main: head, text: rest.join(" ").trim(), hideResult: true };
+    }
     return { kind: "other", main: call.result };
   }
   function addToolCard(call) {
@@ -547,14 +554,20 @@
     main.className = "tool-main";
     main.textContent = call.ok === false ? t.tool.failed : info.main;
 
+    const text = document.createElement("div");
+    text.className = "tool-text";
+    if (call.ok !== false && info.text) text.textContent = info.text;
+
     const code = document.createElement("code");
     code.className = "tool-call";
     const args = Object.entries(call.input || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
-    // When the friendly line already is the result, don't print it twice.
-    const shown = call.ok !== false && info.main === call.result;
+    // When the friendly lines already show the result, don't print it twice.
+    const shown = call.ok !== false && (info.hideResult || info.main === call.result);
     code.textContent = `${call.name}(${args})` + (shown ? "" : ` → ${JSON.stringify(call.result)}`);
 
-    card.append(head, why, main, code);
+    card.append(head, why, main);
+    if (text.textContent) card.append(text);
+    card.append(code);
     row.append(card);
     chat.appendChild(row);
     fadeOld();

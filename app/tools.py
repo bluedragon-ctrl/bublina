@@ -1,4 +1,5 @@
-"""Tools Claude can call: a calculator (with random numbers) and the weather.
+"""Tools Claude can call: a calculator (with random numbers), the weather and
+an encyclopedia (Wikipedia).
 
 Plain functions with no web-framework imports. Each tool returns a short
 text result for Claude; a failure becomes a result with ``ok=False`` rather
@@ -12,14 +13,18 @@ import math
 import operator
 import random
 import threading
+import re
 import time
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from .config import Settings
+from .safety import Blocklist
 
 MAX_EXPRESSION_CHARS = 200
 MAX_INT_BITS = 400          # about 120 digits: plenty for school maths
@@ -30,6 +35,17 @@ WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 WEATHER_TIMEOUT = httpx.Timeout(4.0, connect=3.0)  # a child is waiting
 WEATHER_CACHE_SECONDS = 15 * 60
 WEATHER_DAYS = ("now", "today", "tomorrow", "day_after_tomorrow")
+
+# Czech questions go to Czech Wikipedia, English ones to Simple English
+# Wikipedia, which is written in easier words.
+WIKIPEDIA_HOSTS = {"cs": "cs.wikipedia.org", "en": "simple.wikipedia.org"}
+WIKIPEDIA_TIMEOUT = httpx.Timeout(3.0, connect=2.0)
+WIKIPEDIA_DEADLINE_SECONDS = 5.0   # all requests of one lookup together
+WIKIPEDIA_CANDIDATES = 3           # search hits to try (skipping unsuitable ones)
+WIKIPEDIA_CACHE_SECONDS = 24 * 60 * 60
+WIKIPEDIA_CACHE_SIZE = 256
+MAX_QUERY_CHARS = 100
+MAX_EXTRACT_CHARS = 1500
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -302,6 +318,125 @@ def get_weather(settings: Settings, day: str = "today") -> str:
             f"chance of rain or snow {parts[3]} %, wind up to {parts[4]} km/h")
 
 
+# ---------------------------------------------------------------- encyclopedia
+#
+# Two requests to the public Wikipedia API, no key needed:
+#   1. search:  /w/rest.php/v1/search/page?q=...   -> best matching articles
+#   2. summary: /api/rest_v1/page/summary/<title>  -> the article's first paragraph
+# Every title, description and sentence passes through the blocklist before
+# Claude sees it: an unsuitable article is skipped, unsuitable sentences are
+# dropped.
+
+_wiki_cache: dict[tuple, tuple[float, str]] = {}
+
+
+@functools.lru_cache(maxsize=4)
+def _blocklist(path: Path) -> Blocklist:
+    return Blocklist.from_file(path)
+
+
+def encyclopedia_available(settings: Settings) -> bool:
+    return settings.encyclopedia_enabled
+
+
+def _wiki_get(url: str, settings: Settings, deadline: float, params: dict | None = None) -> dict:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise ToolError("the encyclopedia is too slow right now")
+    timeout = httpx.Timeout(min(WIKIPEDIA_TIMEOUT.read, left),
+                            connect=min(WIKIPEDIA_TIMEOUT.connect, left))
+    headers = {"User-Agent": settings.wikipedia_user_agent, "Accept": "application/json"}
+    try:
+        resp = httpx.get(url, params=params, headers=headers, timeout=timeout,
+                         follow_redirects=True)
+    except httpx.HTTPError as exc:
+        raise ToolError(f"encyclopedia unreachable ({type(exc).__name__})") from None
+    if resp.status_code == 404:
+        return {}
+    if resp.status_code != 200:
+        raise ToolError(f"encyclopedia error (HTTP {resp.status_code})")
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ToolError("encyclopedia sent nonsense") from None
+    return data if isinstance(data, dict) else {}
+
+
+def _clean_extract(text: str, blocklist: Blocklist) -> str:
+    """Drop sentences the blocklist matches, then cut to MAX_EXTRACT_CHARS."""
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(str(text).split()))
+    kept, size = [], 0
+    for sentence in sentences:
+        if not sentence or blocklist.find(sentence):
+            continue
+        if size + len(sentence) > MAX_EXTRACT_CHARS:
+            if not kept:  # one huge sentence: cut it at a word
+                kept.append(sentence[:MAX_EXTRACT_CHARS].rsplit(" ", 1)[0] + " …")
+            break
+        kept.append(sentence)
+        size += len(sentence) + 1
+    return " ".join(kept)
+
+
+def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") -> str:
+    """Find the best Wikipedia article for ``query`` and return its summary.
+
+    The result's first line is "Title (short description)", the rest is the
+    article's first paragraph.
+    """
+    if not encyclopedia_available(settings):
+        raise ToolError("the encyclopedia is not set up")
+    query = " ".join(str(query or "").split())[:MAX_QUERY_CHARS]
+    if not query:
+        raise ToolError("empty search")
+    lang = language if language in WIKIPEDIA_HOSTS else "cs"
+    blocklist = _blocklist(settings.prompts_dir / "blocklist.txt")
+    if blocklist.find(query):
+        raise ToolError("nothing suitable found")
+
+    key = (lang, query.casefold())
+    with _cache_lock:
+        hit = _wiki_cache.get(key)
+        if hit and time.monotonic() - hit[0] < WIKIPEDIA_CACHE_SECONDS:
+            return hit[1]
+
+    host = WIKIPEDIA_HOSTS[lang]
+    deadline = time.monotonic() + WIKIPEDIA_DEADLINE_SECONDS
+    found = _wiki_get(f"https://{host}/w/rest.php/v1/search/page", settings, deadline,
+                      params={"q": query, "limit": WIKIPEDIA_CANDIDATES})
+    pages = [p for p in found.get("pages") or [] if isinstance(p, dict) and p.get("key")]
+    if not pages:
+        raise ToolError("no article found")
+
+    result = None
+    for page in pages[:WIKIPEDIA_CANDIDATES]:
+        title = str(page.get("title") or page["key"]).strip()
+        if blocklist.find(f"{title} {page.get('description') or ''}"):
+            continue
+        summary = _wiki_get(f"https://{host}/api/rest_v1/page/summary/{quote(page['key'], safe='')}",
+                            settings, deadline)
+        if summary.get("type") not in (None, "standard"):  # disambiguation, no extract, ...
+            continue
+        title = str(summary.get("title") or title).strip()
+        description = " ".join(str(summary.get("description") or "").split())
+        if blocklist.find(f"{title} {description}"):
+            continue
+        extract = _clean_extract(summary.get("extract") or "", blocklist)
+        if not extract:
+            continue
+        head = f"{title} ({description})" if description else title
+        result = f"{head}\n{extract}"
+        break
+    if result is None:
+        raise ToolError("nothing suitable found")
+
+    with _cache_lock:
+        if len(_wiki_cache) >= WIKIPEDIA_CACHE_SIZE:
+            _wiki_cache.pop(next(iter(_wiki_cache)))
+        _wiki_cache[key] = (time.monotonic(), result)
+    return result
+
+
 # ---------------------------------------------------------------- for Claude
 
 
@@ -343,6 +478,30 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["day"],
             },
         })
+    if encyclopedia_available(settings):
+        tools.append({
+            "name": "lookup_encyclopedia",
+            "description": (
+                "Looks a topic up in the encyclopedia (Wikipedia) and returns the article's "
+                "title, a short description and its first paragraph. Use it for homework and for "
+                "facts about real things you are not completely sure of: animals, plants, the human "
+                "body, space, places, countries, history, famous people, inventions, how things "
+                "work. Search for the thing itself in one to three words, in its basic form, "
+                "e.g. 'gepard', 'Karel IV.', 'fotosyntéza', 'Saturn' - not the whole question. "
+                "Don't use it for maths, the weather, jokes, stories or games."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string",
+                              "description": "What to look up, one to three words."},
+                    "language": {"type": "string", "enum": list(WIKIPEDIA_HOSTS),
+                                 "description": "cs for Czech Wikipedia, en for Simple English "
+                                                "Wikipedia. Use the child's language."},
+                },
+                "required": ["query", "language"],
+            },
+        })
     return tools
 
 
@@ -355,6 +514,9 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
             result = calculate(str(tool_input.get("expression", "")), now_in(settings).date())
         elif name == "get_weather":
             result = get_weather(settings, str(tool_input.get("day", "today")))
+        elif name == "lookup_encyclopedia":
+            result = lookup_encyclopedia(settings, str(tool_input.get("query", "")),
+                                         str(tool_input.get("language", "cs")))
         else:
             raise ToolError(f"unknown tool {name!r}")
         ok = True
@@ -369,4 +531,9 @@ def run(name: str, tool_input: dict, settings: Settings) -> ToolCall:
 def clear_weather_cache() -> None:
     with _cache_lock:
         _cache.clear()
+
+
+def clear_encyclopedia_cache() -> None:
+    with _cache_lock:
+        _wiki_cache.clear()
 
