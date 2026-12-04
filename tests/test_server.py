@@ -512,7 +512,7 @@ def test_word_game_board_is_returned_and_the_game_belongs_to_the_session(client,
 
 
 def test_menu_games_start_and_end_without_claude(client, fake):
-    assert set(client.get("/api/config").json()["games"]) == {"word_game", "memory_game"}
+    assert set(client.get("/api/config").json()["games"]) == {"word_game", "memory_game", "pong"}
     r = client.post("/api/game/start", json={"kind": "memory_game", "options": {"level": "normal"},
                                              "language": "cs"})
     assert r.status_code == 200 and r.json()["game"]["level"] == "normal"

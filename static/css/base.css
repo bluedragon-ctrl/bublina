@@ -241,6 +241,18 @@ body.text-input #textbox { display: flex; }
   body.text-input #face { width: min(30vw, 150px); height: min(30vw, 150px); }
 }
 
+/* pong (games/pong.js): the court on a canvas, the child's three bubbles above it */
+.pong-game { margin: .5rem 0 .2rem; display: grid; justify-items: center; gap: .4rem; }
+.pg-lives { display: flex; gap: .4rem; }
+.pg-life { width: clamp(30px, 7vw, 42px); height: clamp(30px, 7vw, 42px); transition: transform .3s, opacity .3s, filter .3s; }
+.pg-life svg { width: 100%; height: 100%; }
+.pg-life.popped { transform: scale(.7); opacity: .3; filter: grayscale(1); }
+.pg-field { width: min(100%, 400px, calc((100dvh - 21rem) * 400 / 520)); min-width: 220px; aspect-ratio: 400 / 520;
+            border-radius: 1rem; border: 3px solid #c99a2e; touch-action: none; cursor: none; }
+.pg-help { font-size: .95rem; color: #6b5214; text-align: center; }
+.pong-game:not(.playing) .pg-field { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .pg-life { transition: none; } }
+
 /* ---------- game menu (main.js): games started without Claude ---------- */
 #games[hidden] { display: none; }
 .pop-menu { position: fixed; top: 4.6rem; right: 4.2rem; z-index: 10; display: none; min-width: 240px;

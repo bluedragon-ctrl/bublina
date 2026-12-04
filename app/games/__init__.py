@@ -11,9 +11,10 @@ from ..config import Settings
 from ..safety import Blocklist
 from .base import DONE, GIVEN_UP, LOST, PLAYING, WON, Game, GameError
 from .memory_game import MemoryGame
+from .pong import PongGame
 from .word_game import WordGame
 
-GAMES: dict[str, type[Game]] = {game.kind: game for game in (WordGame, MemoryGame)}
+GAMES: dict[str, type[Game]] = {game.kind: game for game in (WordGame, MemoryGame, PongGame)}
 MAX_MOVE_CHARS = 200
 
 __all__ = ["DONE", "GAMES", "GIVEN_UP", "LOST", "PLAYING", "WON", "Game", "GameError", "Slot",

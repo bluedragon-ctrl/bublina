@@ -180,10 +180,10 @@ def test_weather_timeout(s):
 
 def test_weather_tool_only_offered_when_configured(s):
     assert [t["name"] for t in tools.definitions(s)] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     off = dataclasses.replace(s, weather_latitude=None)
     assert [t["name"] for t in tools.definitions(off)] == [
-        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     assert tools.run("get_weather", {"day": "now"}, off).ok is False
     assert "Praha" in tools.definitions(s)[1]["description"]
 

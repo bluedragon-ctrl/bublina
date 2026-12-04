@@ -14,8 +14,9 @@
 
 import wordGame from "./games/word_game.js";
 import memoryGame from "./games/memory_game.js";
+import pong from "./games/pong.js";
 
-const GAMES = { word_game: wordGame, memory_game: memoryGame };
+const GAMES = { word_game: wordGame, memory_game: memoryGame, pong };
 
 export const gameModule = (state) => (state && GAMES[state.kind]) || null;
 
