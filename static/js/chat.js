@@ -59,6 +59,45 @@ function fadeOld() {
   rows.forEach((r, i) => r.classList.toggle("old", i < fresh));
 }
 
+// ---------------------------------------------------------------- correction cards
+// The English teacher's "say it like this" card, under the child's own words.
+// Never spoken: the spoken reply already says the right version.
+export function addCorrection(fix, t) {
+  const row = document.createElement("div");
+  row.className = "row fix";
+  const card = document.createElement("div");
+  card.className = "fixcard";
+  const head = document.createElement("div");
+  head.className = "fix-head";
+  head.textContent = t.fix.title;
+  const line = document.createElement("div");
+  line.className = "fix-line";
+  const wrong = document.createElement("span");
+  wrong.className = "fix-wrong";
+  wrong.textContent = fix.wrong;
+  wrong.title = t.fix.wrong;
+  const arrow = document.createElement("span");
+  arrow.className = "fix-arrow";
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = "→";
+  const right = document.createElement("span");
+  right.className = "fix-right";
+  right.textContent = fix.right;
+  right.title = t.fix.right;
+  line.append(wrong, arrow, right);
+  card.append(head, line);
+  if (fix.note) {
+    const note = document.createElement("div");
+    note.className = "fix-note";
+    note.textContent = fix.note;
+    card.append(note);
+  }
+  row.append(card);
+  chat.appendChild(row);
+  fadeOld();
+  chat.scrollTop = chat.scrollHeight;
+}
+
 // ---------------------------------------------------------------- tool cards
 // Shows which tool Claude called, with what, and what came back: a friendly
 // line on top and the real call underneath, the way programmers see it.

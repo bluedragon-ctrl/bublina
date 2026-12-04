@@ -50,6 +50,7 @@ class TurnResult:
     timings_ms: dict[str, int] = field(default_factory=dict)
     tools: list[dict] = field(default_factory=list)  # tools Claude used (shown on the page)
     reply_id: str | None = None  # lets a text-only page ask for the audio later
+    corrections: list[dict] = field(default_factory=list)  # cards under the child's words
 
 
 @dataclass
@@ -370,6 +371,8 @@ class Assistant:
         }
         if result.tools:
             entry["tools"] = result.tools
+        if result.corrections:
+            entry["corrections"] = result.corrections
         if usage:
             entry["usage"] = usage  # Claude tokens, for the cost estimate on /parent
         if tts_chars:
@@ -489,6 +492,7 @@ class Assistant:
         summary = self.sessions.summary(sid)
         filtered: str | None = None
         tool_calls: list[dict] = []
+        corrections: list[dict] = []
         usage: dict = {}
         t0 = time.perf_counter()
         try:
@@ -497,6 +501,7 @@ class Assistant:
                                          game=self.sessions.game(sid), choice=choice)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
+            corrections = list(getattr(answer, "corrections", None) or [])
             usage = dict(getattr(answer, "usage", None) or {})
         except pipeline.ClaudeRefused as exc:
             log.warning("%s", exc)
@@ -514,17 +519,20 @@ class Assistant:
             timings["tools"] = sum(int(c.get("ms", 0)) for c in tool_calls)
 
         # Output filter (tool inputs and results are shown on the page too).
-        shown = " ".join([reply, *(f"{c['input']} {c['result']}" for c in tool_calls)])
+        shown = " ".join([reply, *(f"{c['input']} {c['result']}" for c in tool_calls),
+                          *(" ".join(c.values()) for c in corrections)])
         if filtered is None and (hit := self.blocklist.find(shown)):
             log.warning("reply blocked (matched %r): %r", hit, reply)
             reply, filtered = self.line("fallback", lang), "output"
             raw, emotion = reply, LINE_EMOTIONS["fallback"]
+        if filtered:
+            corrections = []
 
         if to_fold := self.sessions.add_exchange(sid, text, raw):
             self.run_in_background(self._summarize, sid, *to_fold)
         result = TurnResult(reply=reply, transcript=text, filtered=filtered,
                             language=lang, emotion=emotion, timings_ms=timings,
-                            tools=tool_calls)
+                            tools=tool_calls, corrections=corrections)
 
         error = None
         tts_chars = 0

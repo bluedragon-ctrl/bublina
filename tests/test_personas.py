@@ -286,3 +286,72 @@ def test_parent_log_shows_the_persona(client, fake):
     client.post("/parent/login", data={"pin": "4321"})
     page = client.get("/parent").text
     assert "English · B1" in page
+
+
+# ------------------------------------------------------------------ correction cards
+
+
+@pytest.mark.parametrize("raw, text, corrections", [
+    ("[happy] You went! [fix: I goed → I went | past of go]", "[happy] You went!",
+     [{"wrong": "I goed", "right": "I went", "note": "past of go"}]),
+    ("Nice. [fix: 'I has a dog' -> 'I have a dog']", "Nice.",
+     [{"wrong": "I has a dog", "right": "I have a dog"}]),
+    ("Yes [FIX:he go=>he goes] !", "Yes!", [{"wrong": "he go", "right": "he goes"}]),
+    ("Hi. [fix: no arrow here]", "Hi.", []),                       # malformed: dropped
+    ("Hi. [fix: same → Same]", "Hi.", []),                         # nothing to correct
+    ("Hi. [fix: a → b] [fix: c → d] [fix: e → f]", "Hi.",           # at most two
+     [{"wrong": "a", "right": "b"}, {"wrong": "c", "right": "d"}]),
+    ("Hi. [fix: I goed to zo", "Hi.", []),                          # cut off by max_tokens
+    ("[happy] No tags at all.", "[happy] No tags at all.", []),
+])
+def test_split_corrections(raw, text, corrections):
+    assert pipeline.split_corrections(raw) == (text, corrections)
+
+
+def test_think_returns_corrections_and_keeps_the_tag_in_history(s):
+    english = _all()["english"]
+    raw = "[excited] You went to the zoo! [fix: I goed → I went]"
+    client = FakeClient(_msg(_text(raw)))
+    reply = pipeline.think_full([], "I goed to zoo", settings=s, client=client,
+                                choice=personas.Choice(english, english.level("a1")))
+    assert (reply.emotion, reply.text) == ("excited", "You went to the zoo!")
+    assert reply.corrections == [{"wrong": "I goed", "right": "I went"}]
+    assert reply.raw == raw  # Claude keeps seeing (and keeps writing) its cards
+
+
+def test_summary_leaves_correction_tags_out(s):
+    client = FakeClient(_msg(_text("- Child went to the zoo.")))
+    pipeline.summarize("", [{"role": "user", "content": "I goed to zoo"},
+                            {"role": "assistant", "content": "[happy] Cool! [fix: I goed → I went]"}],
+                       settings=s, client=client)
+    assert "fix:" not in client.kwargs["messages"][0]["content"]
+
+
+def test_correction_card_is_returned_logged_but_never_spoken(client, fake):
+    fake.reply = "[excited] You went to the zoo! What did you see? [fix: I goed → I went | past of go]"
+    data = client.post("/api/chat", json={"text": "I goed to zoo", "speak": True,
+                                          "persona": "english", "level": "a2"}).json()
+    assert data["reply"] == "You went to the zoo! What did you see?"
+    assert data["corrections"] == [{"wrong": "I goed", "right": "I went", "note": "past of go"}]
+    assert fake.speak_calls[-1][0] == data["reply"]  # the card is not read aloud
+    assert _log_entries(client)[-1]["corrections"] == data["corrections"]
+    client.post("/parent/login", data={"pin": "4321"})
+    assert "✏️ I goed → I went (past of go)" in client.get("/parent").text
+
+
+def test_unsuitable_correction_card_blocks_the_reply(client, fake):
+    fake.reply = "[happy] Good try! [fix: I kill it → I did it]"
+    data = client.post("/api/chat", json={"text": "x", "persona": "english"}).json()
+    assert data["filtered"] == "output" and "corrections" not in data
+
+
+def test_replies_without_cards_have_no_corrections(client, fake):
+    data = client.post("/api/chat", json={"text": "Ahoj"}).json()
+    assert "corrections" not in data and "corrections" not in _log_entries(client)[-1]
+
+
+def test_english_prompt_explains_the_cards_per_level():
+    english = _all()["english"]
+    assert "[fix:" in english.talk
+    assert "No correction cards" in english.level("starter").prompt
+    assert all("orrection card" in english.level(lv).prompt for lv in ("a1", "a2", "b1"))
