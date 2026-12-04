@@ -49,6 +49,8 @@ class NoCacheStaticFiles(StaticFiles):
 class ChatRequest(BaseModel):
     text: str = ""
     speak: bool = False
+    persona: str = ""  # who the child talks to (prompts/personas/); "" = Bublina
+    level: str = ""    # the persona's level, if it has levels
 
 
 class MoveRequest(BaseModel):
@@ -59,11 +61,15 @@ class GameStartRequest(BaseModel):
     kind: str = ""
     options: dict = {}
     language: str = ""
+    persona: str = ""
+    level: str = ""
 
 
 class GameEndRequest(BaseModel):
     speak: bool = False
     language: str = ""
+    persona: str = ""
+    level: str = ""
 
 
 class SpeakRequest(BaseModel):
@@ -167,6 +173,8 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
             "voice_available": settings.stt_available,
             "speech_available": settings.tts_available,
             "games": games.menu_games(settings),  # the page's game menu
+            # Who Bublina can be (the persona menu); the first one is the default.
+            "personas": [p.for_page() for p in assistant.personas.values()],
         }
 
     @app.get("/api/sky")
@@ -180,7 +188,9 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         sid = session_id(request, response)
         speak = body.speak and settings.tts_available
         try:
-            result = assistant.handle_text(sid, body.text, speak=speak, input_mode="text")
+            choice = assistant.enter(sid, body.persona[:40], body.level[:40])
+            result = assistant.handle_text(sid, body.text, speak=speak, input_mode="text",
+                                           choice=choice)
         except Exception:
             log.exception("chat turn failed")
             return friendly_error(speak=speak)
@@ -190,9 +200,11 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
     # The game menu: the child starts a game without asking Claude.
     @app.post("/api/game/start")
     def api_game_start(body: GameStartRequest, request: Request, response: Response):
+        sid = session_id(request, response)
         try:
-            game = assistant.game_start(session_id(request, response), body.kind, body.options,
-                                        body.language)
+            choice = assistant.enter(sid, body.persona[:40], body.level[:40])
+            game = assistant.game_start(sid, body.kind, body.options,
+                                        choice.persona.language or body.language)
         except games.GameError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return {"game": game}
@@ -211,9 +223,10 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
     def api_game_end(body: GameEndRequest, request: Request, response: Response):
         sid = session_id(request, response)
         speak = body.speak and settings.tts_available
-        language = body.language if body.language in ("cs", "en") else None
+        language = body.language if body.language in assistant.lines else None
         try:
-            result = assistant.game_end(sid, speak=speak, language=language)
+            choice = assistant.choose(body.persona[:40], body.level[:40])
+            result = assistant.game_end(sid, speak=speak, language=language, choice=choice)
         except Exception:
             log.exception("game end turn failed")
             return friendly_error(speak=speak)
@@ -227,6 +240,8 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         response: Response,
         audio: UploadFile = File(...),
         speak: bool = Form(True),
+        persona: str = Form(""),
+        level: str = Form(""),
     ):
         sid = session_id(request, response)
         speak = speak and settings.tts_available
@@ -240,6 +255,7 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
                 filename=audio.filename or "speech.webm",
                 content_type=audio.content_type or "application/octet-stream",
                 speak=speak,
+                choice=assistant.enter(sid, persona[:40], level[:40]),
             )
         except Exception:
             log.exception("voice turn failed")
@@ -339,6 +355,20 @@ def _login_page(error: bool = False) -> str:
   placeholder="PIN" autofocus> <button>Open</button></form>""")
 
 
+def _persona_html(item: dict, assistant: Assistant) -> str:
+    """Who Bublina was in a logged turn, unless she was just herself."""
+    pid = item.get("persona")
+    if not pid or pid == "bublina":
+        return ""
+    persona = assistant.personas.get(str(pid))
+    name = f"{persona.icon} {persona.title.get('en', pid)}" if persona else str(pid)
+    level = item.get("level")
+    level_title = next((lv.title for lv in persona.levels if lv.id == level), level) \
+        if persona and level else level
+    return (f'<br><span class="muted">{html.escape(name)}'
+            f'{" · " + html.escape(str(level_title)) if level_title else ""}</span>')
+
+
 def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assistant,
               settings: Settings) -> str:
     e = html.escape
@@ -361,7 +391,8 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
         rows.append(
             f'<tr class="{"f" if filtered else ""}">'
             f'<td>{e(str(item.get("timestamp", ""))[11:19])}</td>'
-            f'<td>{e(str(item.get("input_mode", "")))} → {e(str(item.get("reply_mode", "")))}</td>'
+            f'<td>{e(str(item.get("input_mode", "")))} → {e(str(item.get("reply_mode", "")))}'
+            f'{_persona_html(item, assistant)}</td>'
             f'<td>{e(str(item.get("child") or ""))}</td>'
             f'<td>{e(str(item.get("reply") or ""))}{mood}{tools_html}</td>'
             f'<td>{e(str(filtered or ""))}</td>'

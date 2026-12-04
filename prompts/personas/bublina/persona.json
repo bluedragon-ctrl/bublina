@@ -1,0 +1,6 @@
+{
+  "title": { "cs": "{ASSISTANT_NAME}", "en": "{ASSISTANT_NAME}" },
+  "icon": "🫧",
+  "language": null,
+  "tools": null
+}

@@ -44,7 +44,7 @@ def test_tool_starts_a_game_and_blocks_unsuitable_input(s):
     assert call.ok and call.input == {"hint": "zvíře", "letters": 5}
     assert call.game["kind"] == "word_game" and call.game["status"] == "playing"
     assert "KOČKA" not in f"{call.input} {call.result} {call.game}".upper()
-    blocked = tools._blocklist(PROMPTS_DIR / "blocklist.txt").entries[0].rstrip("*")
+    blocked = tools._blocklist(PROMPTS_DIR).entries[0].rstrip("*")
     call = tools.run("word_game", {"word": "pes", "hint": blocked}, s, slot)
     assert not call.ok and slot.game.word == "KOČKA"  # the old game stays
 
