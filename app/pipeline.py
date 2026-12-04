@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import anthropic
 import httpx
 
-from . import apitrace, tools, games
+from . import apitrace, tools, games, personas
 from .config import Settings, load_summary_prompt, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
@@ -140,18 +140,23 @@ def transcribe_full(
     filename: str = "speech.webm",
     content_type: str = "audio/webm",
     settings: Settings | None = None,
+    languages: tuple[str | None, str | None] | None = None,
 ) -> Transcription:
+    """``languages``: (main, second) language of the speech; a persona sets them
+    (the English teacher listens for English first). None = from .env."""
     s = settings or default_settings()
     if not s.elevenlabs_api_key:
         raise PipelineError("ELEVENLABS_API_KEY is not set")
 
+    main, other = languages or (None, None)
+    main = main or s.language
+    other = other or ("en" if main != "en" else "cs")
     data: dict[str, object] = {
         "model_id": s.stt_model,
-        "language_code": s.language,
+        "language_code": main,
         "tag_audio_events": "false",
         "no_verbatim": "true",
     }
-    other = "en" if s.language != "en" else "cs"
     if s.stt_model.startswith("scribe_v3"):
         # Let the child switch to English (or Czech) without hurting accuracy.
         data["secondary_language_codes"] = [other]
@@ -204,6 +209,11 @@ def _system_prompt(settings: Settings) -> str:
     return load_system_prompt(settings)
 
 
+def default_choice(settings: Settings) -> personas.Choice:
+    persona = personas.load(settings.prompts_dir, settings.assistant_name)[personas.DEFAULT_PERSONA]
+    return personas.Choice(persona, persona.level(None))
+
+
 def _trim_to_sentence(text: str) -> str:
     """Drop a half-finished last sentence (used when max_tokens cut the reply)."""
     match = re.search(r"^(.*[.!?…])[^.!?…]*$", text, flags=re.S)
@@ -238,6 +248,7 @@ def think_full(
     settings: Settings | None = None,
     client: anthropic.Anthropic | None = None,
     game: games.Slot | None = None,
+    choice: personas.Choice | None = None,
 ) -> Reply:
     """Ask Claude for a reply, with the emotion it chose.
 
@@ -246,22 +257,31 @@ def think_full(
     ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     ``summary`` holds the memory notes about older turns (see ``summarize``).
     ``game`` holds the conversation's game: a game tool starts one (see games/).
+    ``choice`` is the persona and level (default: plain Bublina): it adds its
+    "How you talk" part to the prompt, picks the tools and the reply budget.
     """
     s = settings or default_settings()
+    choice = choice or default_choice(s)
     game = game if game is not None else games.Slot()
     client = _client_for(s, client)
 
     messages = [*history, {"role": "user", "content": text}]
-    # Prompt caching: tools and the base prompt never change, so they are cached
-    # (the breakpoint on the first block covers the tools too: they come first).
-    # The memory notes and the date line change, so they sit after the breakpoint.
+    # Prompt caching: tools and the prompt only change with the persona, so they
+    # are cached (the breakpoint on the first block covers the tools too: they
+    # come first). The persona's part (with its level) has its own breakpoint, so
+    # switching the level reuses the cached start. The memory notes and the date
+    # line change, so they sit after the breakpoints.
     system = [
-        {"type": "text", "text": _system_prompt(s), "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": personas.common_prompt(s.prompts_dir, s.assistant_name),
+         "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": personas.talk_prompt(choice),
+         "cache_control": {"type": "ephemeral"}},
     ]
     if summary.strip():
         system.append({"type": "text", "text": SUMMARY_HEADER + summary.strip()})
     system.append({"type": "text", "text": tools.date_line(s)})
-    tool_defs = tools.definitions(s)
+    tool_defs = [t for t in tools.definitions(s) if choice.persona.offers(t["name"])]
+    reply_tokens = choice.max_tokens or s.max_reply_tokens
     calls: list[tools.ToolCall] = []
     usage: dict[str, int] = {}
 
@@ -276,7 +296,7 @@ def think_full(
         budget_raised = bool(extra_tokens) and tools_offered
         request: dict = dict(
             model=s.claude_model,
-            max_tokens=s.max_reply_tokens + (extra_tokens if budget_raised else 0),
+            max_tokens=reply_tokens + (extra_tokens if budget_raised else 0),
             system=system,
             messages=messages,
             # Short spoken answers: no thinking, low effort = lowest latency,
@@ -325,7 +345,7 @@ def think_full(
     raw = "".join(b.text for b in response.content if b.type == "text").strip()
     if response.stop_reason == "max_tokens":
         raw = _trim_to_sentence(raw)
-    max_chars = s.max_reply_tokens * REPLY_CHARS_PER_TOKEN
+    max_chars = reply_tokens * REPLY_CHARS_PER_TOKEN
     if budget_raised and len(raw) > max_chars:
         raw = _trim_to_sentence(raw[:max_chars])
     emotion, reply = split_emotion(raw)
@@ -475,8 +495,11 @@ def speak(
     *,
     language: str | None = None,
     settings: Settings | None = None,
+    voice_id: str | None = None,
+    speed: float = 1.0,
 ) -> bytes:
-    """Text in, mp3 bytes out."""
+    """Text in, mp3 bytes out. ``voice_id`` and ``speed`` (0.7-1.2) come from
+    the persona and its level; by default the voice from .env at normal speed."""
     s = settings or default_settings()
     if not s.tts_available:
         raise PipelineError("ELEVENLABS_API_KEY or ELEVENLABS_VOICE_ID is not set")
@@ -484,7 +507,9 @@ def speak(
     body: dict[str, object] = {"text": text, "model_id": s.tts_model}
     if language:
         body["language_code"] = language
-    url = f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{s.elevenlabs_voice_id}"
+    if speed and abs(speed - 1.0) > 1e-6:
+        body["voice_settings"] = {"speed": round(min(max(speed, 0.7), 1.2), 2)}
+    url = f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{voice_id or s.elevenlabs_voice_id}"
     shown = {"headers": {"xi-api-key": apitrace.HIDDEN_KEY, "accept": "audio/mpeg",
                          "content-type": "application/json"},
              "body": body}

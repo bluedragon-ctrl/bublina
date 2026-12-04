@@ -52,19 +52,21 @@ def test_think_sends_history_prompt_and_low_latency_settings(s):
     assert kw["thinking"] == {"type": "disabled"}
     assert kw["output_config"] == {"effort": "low"}
     assert "temperature" not in kw
-    base, date = kw["system"]
+    base, talk, date = kw["system"]
     assert base["text"].startswith("You are Bublina,")
-    assert "{ASSISTANT_NAME}" not in base["text"]
-    # tools + base prompt are cached; the per-minute date line comes after the breakpoint
-    assert base["cache_control"] == {"type": "ephemeral"} and "cache_control" not in date
+    assert talk["text"].startswith("How you talk:")
+    assert "{ASSISTANT_NAME}" not in base["text"] + talk["text"]
+    # tools + prompt are cached; the per-minute date line comes after the breakpoints
+    assert base["cache_control"] == {"type": "ephemeral"} == talk["cache_control"]
+    assert "cache_control" not in date
     assert len(history) == 2  # not mutated
 
 
 def test_think_puts_memory_notes_between_prompt_and_date(s):
     client = FakeClient(_msg(_text("Ahoj!")))
     pipeline.think([], "x", summary="- Child is Ema.", settings=s, client=client)
-    base, notes, date = client.kwargs["system"]
-    assert "cache_control" in base and "cache_control" not in notes
+    base, talk, notes, date = client.kwargs["system"]
+    assert "cache_control" in base and "cache_control" in talk and "cache_control" not in notes
     assert notes["text"].startswith(pipeline.SUMMARY_HEADER)
     assert notes["text"].endswith("- Child is Ema.")
     assert date["text"] == client.kwargs["system"][-1]["text"]

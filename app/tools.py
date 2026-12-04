@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import games, music, sounds
+from . import games, music, personas, sounds
 from .config import Settings
 from .safety import Blocklist
 
@@ -416,9 +416,8 @@ def get_weather(settings: Settings, day: str = "today") -> str:
 _wiki_cache: dict[tuple, tuple[float, str]] = {}
 
 
-@functools.lru_cache(maxsize=4)
-def _blocklist(path: Path) -> Blocklist:
-    return Blocklist.from_file(path)
+def _blocklist(prompts_dir: Path) -> Blocklist:
+    return personas.blocklist(prompts_dir)  # shared list plus the personas' own
 
 
 def encyclopedia_available(settings: Settings) -> bool:
@@ -476,7 +475,7 @@ def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") ->
     if not query:
         raise ToolError("empty search")
     lang = language if language in WIKIPEDIA_HOSTS else "cs"
-    blocklist = _blocklist(settings.prompts_dir / "blocklist.txt")
+    blocklist = _blocklist(settings.prompts_dir)
     if blocklist.find(query):
         raise ToolError("nothing suitable found")
 
@@ -883,7 +882,7 @@ def run(name: str, tool_input: dict, settings: Settings,
             try:
                 shown, page, result = games.start(
                     name, tool_input, settings, game if game is not None else games.Slot(),
-                    _blocklist(settings.prompts_dir / "blocklist.txt"))
+                    _blocklist(settings.prompts_dir))
             except games.GameError as exc:
                 raise ToolError(str(exc)) from None
             return ToolCall(name=name, input=shown, game=page, result=result,

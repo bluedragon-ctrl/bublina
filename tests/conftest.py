@@ -44,9 +44,14 @@ class FakeAPIs:
         self.summary_text = "- Child is called Ema and likes cats."
         self.summary_seen = []  # notes passed to each think_full call
         self.games_seen = []  # word game slots passed to each think_full call
+        self.choices_seen = []  # persona choices passed to each think_full call
+        self.speak_voices = []  # (voice_id, speed) per speak() call
+        self.stt_languages = []  # languages passed to each transcribe_full call
 
-    def think_full(self, history, text, summary="", settings=None, client=None, game=None):
+    def think_full(self, history, text, summary="", settings=None, client=None, game=None,
+                   choice=None):
         self.think_calls.append((list(history), text))
+        self.choices_seen.append(choice)
         self.games_seen.append(game)
         self.summary_seen.append(summary)
         if self.fail_think:
@@ -61,14 +66,16 @@ class FakeAPIs:
             raise self.fail_summary
         return self.summary_text, {"input_tokens": 100, "output_tokens": 20}
 
-    def speak(self, text, language=None, settings=None):
+    def speak(self, text, language=None, settings=None, voice_id=None, speed=1.0):
         self.speak_calls.append((text, language))
+        self.speak_voices.append((voice_id, speed))
         if self.fail_speak:
             raise pipeline.PipelineError("tts down")
         return b"ID3-fake-mp3"
 
     def transcribe_full(self, audio, **kwargs):
         self.transcribe_calls += 1
+        self.stt_languages.append(kwargs.get("languages"))
         if self.fail_stt:
             raise pipeline.PipelineError("stt down")
         return self.heard

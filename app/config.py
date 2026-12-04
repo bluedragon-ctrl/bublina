@@ -12,6 +12,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import personas
+
 ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = ROOT / "prompts"
 # Wikipedia requires every program to say who it is and how to reach its
@@ -155,9 +157,10 @@ class Settings:
         )
 
 
-def load_system_prompt(settings: Settings) -> str:
-    text = (settings.prompts_dir / "system_prompt.md").read_text(encoding="utf-8")
-    return text.replace("{ASSISTANT_NAME}", settings.assistant_name).strip()
+def load_system_prompt(settings: Settings, persona: str = "bublina") -> str:
+    """The whole system prompt of a persona without levels (common.md + its talk.md)."""
+    talk = personas.load(settings.prompts_dir, settings.assistant_name)[persona].talk
+    return personas.common_prompt(settings.prompts_dir, settings.assistant_name) + "\n\n" + talk
 
 
 def load_summary_prompt(settings: Settings) -> str:
@@ -166,5 +169,8 @@ def load_summary_prompt(settings: Settings) -> str:
 
 
 def load_lines(settings: Settings) -> dict[str, dict[str, str]]:
-    """Fixed lines (error, goodbye, ...) per language."""
-    return json.loads((settings.prompts_dir / "lines.json").read_text(encoding="utf-8"))
+    """Fixed lines (error, goodbye, ...) per language, plus the personas' own."""
+    lines = json.loads((settings.prompts_dir / "lines.json").read_text(encoding="utf-8"))
+    for lang, table in personas.extra_lines(settings.prompts_dir).items():
+        lines[lang] = {**lines.get(lang, {}), **table}
+    return lines
