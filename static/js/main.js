@@ -16,6 +16,9 @@ const TOOL_PAUSE_MS = 600;  // time to notice each tool card before the answer a
 let t = UI.cs;
 let config = { default_input: "voice", default_reply: "spoken", voice_available: true, speech_available: true };
 let mode = { input: "voice", reply: "spoken", sky: "live" };
+// Who Bublina is (prompts/personas/ on the server) and the level, sent with every turn.
+let persona = null;   // the persona from /api/config
+let level = "";       // its level id ("" without levels)
 let state = "idle";
 
 // ---------------------------------------------------------------- storage
@@ -65,11 +68,13 @@ document.querySelectorAll('#settings input').forEach((el) => el.addEventListener
 $("gear").addEventListener("click", (e) => {
   e.stopPropagation();
   showGameMenu(false);
+  showPersonaMenu(false);
   $("settings").classList.toggle("open");
 });
 document.addEventListener("click", (e) => {
   if (!$("settings").contains(e.target)) $("settings").classList.remove("open");
   if (!$("game-menu").contains(e.target)) showGameMenu(false);
+  if (!$("persona-menu").contains(e.target)) showPersonaMenu(false);
 });
 
 // ---------------------------------------------------------------- audio out
@@ -226,7 +231,7 @@ async function endGame(lang) {
   try {
     const res = await fetch("/api/game/end", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ speak: effectiveMode().reply === "spoken", language: lang }),
+      body: JSON.stringify({ speak: effectiveMode().reply === "spoken", language: lang, ...personaChoice() }),
     });
     if (res.status === 409) { setState("idle"); return; }  // nothing to report
     await handleResponse(res, null);
@@ -251,7 +256,7 @@ async function sendText(text) {
   try {
     const res = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, speak: effectiveMode().reply === "spoken" }),
+      body: JSON.stringify({ text, speak: effectiveMode().reply === "spoken", ...personaChoice() }),
     });
     await handleResponse(res, null);
   } catch (e) { console.error(e); oops(null); }
@@ -263,6 +268,9 @@ async function sendAudio(blob, ext) {
   const form = new FormData();
   form.append("audio", blob, "speech." + ext);
   form.append("speak", effectiveMode().reply === "spoken" ? "true" : "false");
+  const choice = personaChoice();
+  form.append("persona", choice.persona);
+  form.append("level", choice.level);
   try {
     const res = await fetch("/api/voice", { method: "POST", body: form });
     await handleResponse(res, pending);
@@ -362,7 +370,8 @@ document.addEventListener("keydown", (e) => {
 // Bublina's first line in the chat. It only lives in the page: it is not sent
 // to Claude and does not count as a turn.
 function greet() {
-  addBubble("bot", t.greeting[timeOfDay()] || t.greeting.day, "greeting");
+  const line = (persona && persona.greeting) || t.greeting[timeOfDay()] || t.greeting.day;
+  addBubble("bot", line, "greeting");
 }
 
 // ---------------------------------------------------------------- game menu
@@ -383,14 +392,16 @@ const GAME_MENU = [
   { kind: "pong", label: "pong_normal", options: { level: "normal" }, icon: () => PONG_ICON + PONG_ICON },
 ];
 
-function showGameMenu(open) {
-  const menu = $("game-menu");
+function showMenu(menuId, buttonId, open) {
+  const menu = $(menuId);
   if (open && window.innerWidth > 520) {  // under its button (on a phone: full width, see base.css)
-    menu.style.right = `${Math.max(window.innerWidth - $("games").getBoundingClientRect().right, 8)}px`;
+    menu.style.right = `${Math.max(window.innerWidth - $(buttonId).getBoundingClientRect().right, 8)}px`;
   } else menu.style.right = "";
   menu.classList.toggle("open", open);
-  $("games").setAttribute("aria-expanded", String(open));
+  $(buttonId).setAttribute("aria-expanded", String(open));
 }
+const showGameMenu = (open) => showMenu("game-menu", "games", open);
+const showPersonaMenu = (open) => showMenu("persona-menu", "persona", open);
 
 function buildGameMenu() {
   const items = GAME_MENU.filter((g) => (config.games || []).includes(g.kind));
@@ -417,11 +428,11 @@ async function startMenuGame(item) {
   if (busy() || isGameOpen()) return;
   stopSpeaking();
   unlockAudio();
-  const lang = t.lang;
+  const lang = (persona && persona.language) || t.lang;  // the English teacher picks English words
   try {
     const res = await fetch("/api/game/start", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: item.kind, options: item.options || {}, language: lang }),
+      body: JSON.stringify({ kind: item.kind, options: item.options || {}, language: lang, ...personaChoice() }),
     });
     const data = await res.json();
     if (res.ok && data.game) openGame(data.game, t, { onEnd: () => endGame(lang) });
@@ -431,11 +442,99 @@ async function startMenuGame(item) {
 $("games").addEventListener("click", (e) => {
   e.stopPropagation();
   $("settings").classList.remove("open");
+  showPersonaMenu(false);
   showGameMenu(!$("game-menu").classList.contains("open"));
 });
 
+// ---------------------------------------------------------------- personas
+// Bublina herself, or another persona such as the English teacher, each with its
+// own prompt on the server. Another persona starts a new conversation; another
+// level of the same persona just changes the next replies. Both are remembered.
+const personas = () => config.personas || [];
+const personaChoice = () => ({ persona: persona ? persona.id : "", level });
+const personaTitle = (p) => (p.title && (p.title[t.lang] || p.title.en)) || p.id;
+
+function storedLevel(p) {
+  const levels = p.levels || [];
+  const saved = store.get("bublina.level." + p.id);
+  return levels.some((lv) => lv.id === saved) ? saved : (levels[0] ? levels[0].id : "");
+}
+
+function showPersona() {
+  const list = personas();
+  $("persona").hidden = list.length < 2;
+  if (!persona) return;
+  const lv = (persona.levels || []).find((x) => x.id === level);
+  $("persona-icon").textContent = persona.icon || "";
+  $("persona-label").textContent = personaTitle(persona) + (lv ? ` · ${lv.title}` : "");
+  $("persona").title = t.persona.title;
+  $("persona").setAttribute("aria-label", `${t.persona.title} ${$("persona-label").textContent}`);
+  document.body.dataset.persona = persona.id;
+  buildPersonaMenu();
+}
+
+function buildPersonaMenu() {
+  const menu = $("persona-menu");
+  menu.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "gm-title";
+  title.textContent = t.persona.title;
+  menu.append(title);
+  for (const p of personas()) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitemradio");
+    btn.setAttribute("aria-checked", String(persona && p.id === persona.id));
+    btn.classList.toggle("on", Boolean(persona && p.id === persona.id));
+    btn.innerHTML = '<span class="gm-icon emoji" aria-hidden="true"></span><span></span>';
+    btn.firstChild.textContent = p.icon || "";
+    btn.lastChild.textContent = personaTitle(p);
+    btn.addEventListener("click", () => pickPersona(p, storedLevel(p)));
+    menu.append(btn);
+    if ((p.levels || []).length) {
+      const row = document.createElement("div");
+      row.className = "pm-levels";
+      const label = document.createElement("span");
+      label.className = "pm-label";
+      label.textContent = t.persona.level;
+      row.append(label);
+      const current = persona && p.id === persona.id ? level : null;
+      for (const lv of p.levels) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.setAttribute("role", "menuitemradio");
+        chip.setAttribute("aria-checked", String(lv.id === current));
+        chip.classList.toggle("on", lv.id === current);
+        chip.textContent = lv.title;
+        chip.addEventListener("click", () => pickPersona(p, lv.id));
+        row.append(chip);
+      }
+      menu.append(row);
+    }
+  }
+}
+
+function pickPersona(p, levelId) {
+  showPersonaMenu(false);
+  if (busy() || isGameOpen()) return;
+  const changed = !persona || p.id !== persona.id;
+  persona = p;
+  level = levelId || "";
+  store.set("bublina.persona", p.id);
+  if (level) store.set("bublina.level." + p.id, level);
+  showPersona();
+  if (changed) newConversation();  // the server starts afresh too when it sees the new persona
+}
+
+$("persona").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("settings").classList.remove("open");
+  showGameMenu(false);
+  showPersonaMenu(!$("persona-menu").classList.contains("open"));
+});
+
 // ---------------------------------------------------------------- new conversation
-$("new").addEventListener("click", async () => {
+async function newConversation() {
   stopSpeaking();
   setEmotion("neutral");
   clearChat();
@@ -443,7 +542,8 @@ $("new").addEventListener("click", async () => {
   replayLast = null;
   greet();
   try { await fetch("/api/reset", { method: "POST" }); } catch (e) { console.error(e); }
-});
+}
+$("new").addEventListener("click", newConversation);
 
 // ---------------------------------------------------------------- init
 
@@ -456,6 +556,7 @@ function applyLanguage(lang) {
   $("games").title = t.menu.title;
   $("games").setAttribute("aria-label", t.menu.button);
   buildGameMenu();
+  showPersona();
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
   $("send").textContent = t.send;
@@ -470,6 +571,9 @@ const skyReady = startSky(mode.sky);
     const res = await fetch("/api/config");
     config = await res.json();
   } catch (e) { console.error(e); }
+  const savedPersona = store.get("bublina.persona");
+  persona = personas().find((p) => p.id === savedPersona) || personas()[0] || null;
+  level = persona ? storedLevel(persona) : "";
   document.title = config.assistant_name || "Bublina";
   $("title").textContent = config.assistant_name || "Bublina";
   applyLanguage(config.language === "en" ? "en" : "cs");

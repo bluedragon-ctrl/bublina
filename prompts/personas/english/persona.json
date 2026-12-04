@@ -1,0 +1,15 @@
+{
+  "title": { "cs": "Angličtina", "en": "English" },
+  "icon": "🇬🇧",
+  "language": "en",
+  "stt": { "primary": "en", "secondary": "cs" },
+  "voice_env": "ELEVENLABS_VOICE_ID_EN",
+  "tools": null,
+  "greeting": "Hello! Let's talk in English. How are you today?",
+  "levels": [
+    { "id": "starter", "title": "Starter", "max_tokens": 150, "tts_speed": 0.85 },
+    { "id": "a1",      "title": "A1",      "max_tokens": 250, "tts_speed": 0.9 },
+    { "id": "a2",      "title": "A2",      "max_tokens": 400, "tts_speed": 1.0 },
+    { "id": "b1",      "title": "B1",      "max_tokens": 500, "tts_speed": 1.0 }
+  ]
+}

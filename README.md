@@ -53,6 +53,7 @@ Open <http://localhost:8000>.
 | `ANTHROPIC_API_KEY` | <https://console.anthropic.com> → **API Keys** → *Create Key*. Add a little credit under **Billing**. Haiku is very cheap: a typical reply costs a tiny fraction of a cent. |
 | `ELEVENLABS_API_KEY` | <https://elevenlabs.io> → your profile (bottom left) → **API Keys** → *Create*. Allow *Speech to Text* and *Text to Speech*. |
 | `ELEVENLABS_VOICE_ID` | <https://elevenlabs.io/app/voice-library> → pick a warm, friendly voice that sounds good in Czech → *Add to my voices*. Then in **My Voices**, open the voice's menu → *Copy voice ID*. |
+| `ELEVENLABS_VOICE_ID_EN` | Optional, the same way: a native English voice for the English teacher. Empty = the voice above. |
 
 ### All settings (`.env`)
 
@@ -91,10 +92,55 @@ Open <http://localhost:8000>.
 - **Hear it again:** the speaker button on an answer replays it, and the **R** key replays the newest answer. In *Text only* mode the button reads the answer aloud on request, so speech only costs something when a child wants to hear it.
 - **Talk:** hold the big button or the space bar, speak, then let go. The button's label and Bublina's face show what is happening: listening (ripples, raised brows), thinking (thought dots) and speaking (moving mouth). Pressing again while it speaks stops the speech.
 - **Greeting:** Bublina's first chat line says hello for the time of day. It only lives in the page: it isn't sent to Claude and doesn't count as a turn.
+- **Who to talk to** (the first button in the header, e.g. 🫧 *Bublina* or 🇬🇧 *Angličtina · A1*): pick a persona and, for the English teacher, a level. See [Personas](#personas).
 - **Gear icon ⚙︎** (top right): *Input* Voice/Text, *Reply* Spoken/Text only, and *Sky* Live/Always night. Every input and reply combination works and they all share the same history, safety checks, limit and log.
 - **↺ New conversation** clears what Bublina remembers, memory notes included.
 - **Parent page:** <http://localhost:8000/parent>. Enter the PIN to read the log for any day: what the child said, the reply, whether something was filtered, and how long each step took. A box on top sums up the day: turns, blocked questions, which tools were used, Claude tokens (and how much came from the prompt cache), characters of speech, and roughly what the day cost.
 - **Under the hood:** <http://localhost:8000/parent/api> (linked from the parent page) shows how a chatbot works, with real data, for explaining it to adults. For each recent turn it lists every request the server sent (to Claude and ElevenLabs) and the response that came back, as HTTP and JSON, exactly as sent: the instructions, the tool descriptions and the whole conversation that go with *every* Claude request (the model remembers nothing), Claude's `tool_use` request, the tool the server ran and the follow-up request with the `tool_result`, `stop_reason` and the token `usage`. Short notes in plain English explain each step; a question stopped by the word filter or audio from the cache shows that no call was made. API keys are replaced with dots and the audio itself is left out. Only the newest `API_TRACE_TURNS` turns are kept, in server memory, and they are gone after a restart.
+
+## Personas
+
+Bublina can be someone else for a while: an **English teacher** now, maybe a Spanish or maths teacher later. The button at the start of the header lists the personas; a persona with levels shows them as chips under its name. The browser remembers the choice (and the level of each persona).
+
+- **Switching the persona starts a new conversation** (history, memory notes and an open game are forgotten), and the new persona says its own greeting. **Switching the level** keeps the conversation going: the next reply follows the new level.
+- The page sends the persona and level with every turn; the server keeps nothing about the children. Each turn's log entry has `persona` (and `level`), and the parent page shows them in the *Mode* column.
+- **English teacher** (`prompts/personas/english/`): speaks only English, even when the child answers in Czech (then it helps in English: an easier question, a choice, the start of a sentence). Every reply ends with a question the child can answer. Four levels:
+
+  | Level | Replies | Corrections | `max_tokens` | Speech speed |
+  |---|---|---|---|---|
+  | Starter | 1–2 very short sentences, yes/no and either/or questions | only says the right version back | 150 | 0.85 |
+  | A1 | 2–3 short sentences, simple open questions | says the right version back | 250 | 0.9 |
+  | A2 | 3–4 sentences, "why?", "tell me more" | + now and then a short tip | 400 | 1.0 |
+  | B1 | 4–6 sentences, discussion | a short tip on one important mistake | 500 | 1.0 |
+
+  Speech-to-text listens for English first and Czech second, so a Czech answer is still understood (not turned into nonsense English). Fixed lines are the English ones, games from the menu use English words, and `ELEVENLABS_VOICE_ID_EN` can give it a native English voice. Edit the texts in `talk.md` and `levels.md`; the numbers are in `persona.json`.
+
+**How a persona is built.** The system prompt is `prompts/common.md` (who Bublina is, safety, tools, the face; shared by all) followed by the persona's `talk.md` ("How you talk") and the level's section of its `levels.md`. Both parts are cached separately, so switching the level reuses the cached start. A persona is a folder in `prompts/personas/`, with no code:
+
+```
+prompts/personas/<id>/
+  persona.json   title (cs/en), icon, language, stt, voice_env, tools, greeting, levels
+  talk.md        how this persona talks
+  levels.md      one "## <level id>" section per level (only with levels)
+  lines.json     fixed lines for a language lines.json lacks (e.g. "es")
+  blocklist.txt  blocked words in that language
+```
+
+`persona.json` fields, all optional:
+
+| Field | Meaning |
+|---|---|
+| `title` | Name in the menu, per page language: `{"cs": "Angličtina", "en": "English"}`. `{ASSISTANT_NAME}` works. |
+| `icon` | An emoji for the button and the menu. |
+| `language` | The persona always answers in this language (and uses its fixed lines). `null` = the child's language, Czech or English. |
+| `stt` | `{"primary": "en", "secondary": "cs"}`: the languages speech-to-text listens for. Default: `LANGUAGE` and the other one. |
+| `voice_env` | Name of a `.env` setting with this persona's ElevenLabs voice, e.g. `ELEVENLABS_VOICE_ID_EN`. Empty or missing = the normal voice. |
+| `tools` | The tools it may use, e.g. `["calculate", "draw_picture"]`. `null` = all enabled tools. |
+| `greeting` | Its first line in the chat (not sent to Claude). Default: Bublina's greeting. |
+| `levels` | `[{"id": "a1", "title": "A1", "max_tokens": 250, "tts_speed": 0.9}, ...]`. `max_tokens` replaces `MAX_REPLY_TOKENS`; `tts_speed` is 0.7–1.2. The first level is the default. |
+| `order` | Position in the menu (Bublina is always first). |
+
+**Adding a persona:** make the folder, restart the server. `tests/test_personas.py` checks every persona: valid JSON, prompt files, known tool names, a `levels.md` section for each level, and for a language other than Czech or English its fixed lines and a `blocklist.txt`. The blocklists of all personas are merged into one list that applies everywhere, so keep entries specific enough not to block innocent words in the other languages. A new language also needs a voice that speaks it well.
 
 ## The sky
 
@@ -153,7 +199,7 @@ Claude may use tools at most twice per turn. Each use adds a second Claude call,
 
 ## Changing the prompt and the blocklist
 
-- **`prompts/system_prompt.md`** is the master prompt. `{ASSISTANT_NAME}` is replaced from `.env`. Restart the server after editing.
+- **`prompts/common.md`** is the master prompt shared by every persona (who Bublina is, safety, tools, the face). **`prompts/personas/bublina/talk.md`** is how Bublina herself talks; the other personas have their own (see [Personas](#personas)). `{ASSISTANT_NAME}` is replaced from `.env`. Restart the server after editing.
 - **`prompts/summary_prompt.md`** tells Claude how to write the memory notes about older turns (what to keep, at most about 8 lines). Restart the server after editing.
 - **`prompts/blocklist.txt`** has one word or phrase per line, in Czech or English. Matching ignores upper/lower case and diacritics and only matches whole words. End a word with `*` to match any ending, which handles Czech word forms (`zabi*` matches *zabít, zabiju, zabije*). Keep wildcards specific: `bomb*` would also block *bombóny*.
   - If the **child's** text matches, Claude is skipped and Bublina gently changes the subject.
@@ -162,7 +208,7 @@ Claude may use tools at most twice per turn. Each use adds a second Claude call,
 
 ## Logs and privacy
 
-Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, any `tools` Claude used (name, input, result), Claude's token `usage`, and `tts_chars` (characters sent to ElevenLabs; missing when the audio came from the cache). A read-aloud request is logged too, with `input_mode` `read_aloud`; it never counts toward the limit. When older exchanges are folded into memory notes, the new notes are logged too, with `input_mode` `memory`, the notes as the reply, and their token `usage`; they never count toward the limit. Conversation history and notes live only in server memory and are lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
+Each turn is appended to `logs/YYYY-MM-DD.jsonl` with: timestamp, `input_mode`, `reply_mode`, language, `persona` (and `level`), child text, reply, `filtered` (`false`, `input`, `output`, `refusal`, `limit` or `error`), whether it counted toward the limit, timings in ms, any `tools` Claude used (name, input, result), Claude's token `usage`, and `tts_chars` (characters sent to ElevenLabs; missing when the audio came from the cache). A read-aloud request is logged too, with `input_mode` `read_aloud`; it never counts toward the limit. When older exchanges are folded into memory notes, the new notes are logged too, with `input_mode` `memory`, the notes as the reply, and their token `usage`; they never count toward the limit. Conversation history and notes live only in server memory and are lost on restart. `logs/`, `cache/` and `.env` are git-ignored.
 
 The console prints how long each step took:
 
@@ -206,6 +252,7 @@ app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, 
 app/music.py      the music tool's note format and songbook (songs.json)
 app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
 app/games/        games in a window: base.py (what every game has), word_game.py, memory_game.py, pong.py
+app/personas.py   personas: loads prompts/personas/, the persona and level of a turn
 app/sky.py        time of day and weather for the page's background (/api/sky)
 app/assistant.py  one turn: limit → safety → Claude → safety → speech, history, memory notes, logging
 app/safety.py     blocklist matching and the daily turn limiter
@@ -219,7 +266,7 @@ static/css/       base.css (layout, chat, controls), face.css (the face and its 
 static/js/        main.js (talk, audio, recording), chat.js, game.js (the game window; games/: each game), face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
 static/piano/     piano samples; static/sounds/: sound effect recordings (optional)
 scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs
-prompts/          system prompt, memory-notes prompt, blocklist, fixed lines
+prompts/          common.md (shared prompt), personas/ (one folder per persona), memory-notes prompt, blocklist, fixed lines, words
 ```
 
 ## Moving to a server

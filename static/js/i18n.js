@@ -15,6 +15,8 @@ export const UI = {
                 details: "Ukázat, jak Bublina nástroj zavolala" },
         // Games in a window (game.js), and each game's own texts.
         // The game menu in the header: games started without asking Claude.
+        // The persona menu: who Bublina is (herself, an English teacher, ...) and the level.
+        persona: { title: "S kým si chceš povídat?", level: "Úroveň" },
         menu: { button: "Hry", title: "Vyber si hru", word_game: "Hádání slov", memory_easy: "Pexeso",
                 memory_normal: "Pexeso – těžší", pong_easy: "Pong", pong_normal: "Pong – rychlejší" },
         game: { stop: "Konec hry", done: "Hotovo", result: { won: "Hurá, máš to! 🎉", lost: "Tentokrát to nevyšlo…" } },
@@ -36,6 +38,7 @@ export const UI = {
                 randomMain: (a, b, r) => `Random number from ${a} to ${b}: ${r}`,
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 details: "Show how Bublina called the tool" },
+        persona: { title: "Who do you want to talk to?", level: "Level" },
         menu: { button: "Games", title: "Pick a game", word_game: "Word game", memory_easy: "Memory game",
                 memory_normal: "Memory game – harder", pong_easy: "Pong", pong_normal: "Pong – faster" },
         game: { stop: "Stop the game", done: "Done", result: { won: "Hooray, you did it! 🎉", lost: "Not this time…" } },

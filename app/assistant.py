@@ -11,9 +11,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import apitrace, pipeline, games
+from . import apitrace, pipeline, games, personas
 from .config import Settings, load_lines
-from .safety import Blocklist, TurnLimiter
+from .personas import Choice
+from .safety import TurnLimiter
 from .turnlog import TurnLog
 
 log = logging.getLogger("bublina")
@@ -57,10 +58,11 @@ class _Session:
     summary: str = ""          # memory notes about turns no longer in ``history``
     summarizing: bool = False  # a summary is being written in the background
     last_seen: float = field(default_factory=time.monotonic)
-    # reply_id -> (text, language): only these may be spoken on request, so the
-    # read-aloud endpoint can't be used to make ElevenLabs say anything else.
-    speakable: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # reply_id -> (text, language, persona): only these may be spoken on request, so
+    # the read-aloud endpoint can't be used to make ElevenLabs say anything else.
+    speakable: dict[str, tuple[str, str, Choice | None]] = field(default_factory=dict)
     game: games.Slot = field(default_factory=games.Slot)  # the game in the window, if any
+    persona: str = personas.DEFAULT_PERSONA  # who the child is talking to
 
 
 class SessionStore:
@@ -141,21 +143,35 @@ class SessionStore:
             session.summary = notes
             session.history = session.history[len(folded):]
 
+    def use_persona(self, sid: str, persona: str) -> bool:
+        """Note who the child talks to. Another persona starts a new conversation
+        (history, memory notes and game are forgotten). True when it did."""
+        with self._lock:
+            session = self._sessions.get(sid)
+            if session is None:
+                self._sessions[sid] = _Session(persona=persona)
+                return False
+            if session.persona == persona:
+                return False
+            self._sessions[sid] = _Session(persona=persona, speakable=session.speakable)
+            return True
+
     def game(self, sid: str) -> games.Slot:
         """The session's game slot (one turn or move at a time changes it)."""
         with self._lock:
             return self._sessions.setdefault(sid, _Session()).game
 
-    def remember_reply(self, sid: str, text: str, language: str) -> str:
+    def remember_reply(self, sid: str, text: str, language: str,
+                       choice: Choice | None = None) -> str:
         reply_id = secrets.token_urlsafe(8)
         with self._lock:
             session = self._sessions.setdefault(sid, _Session())
-            session.speakable[reply_id] = (text, language)
+            session.speakable[reply_id] = (text, language, choice)
             while len(session.speakable) > SPEAKABLE_PER_SESSION:
                 session.speakable.pop(next(iter(session.speakable)))
         return reply_id
 
-    def speakable(self, sid: str, reply_id: str) -> tuple[str, str] | None:
+    def speakable(self, sid: str, reply_id: str) -> tuple[str, str, Choice | None] | None:
         with self._lock:
             session = self._sessions.get(sid)
             return session.speakable.get(reply_id) if session else None
@@ -169,7 +185,11 @@ class Assistant:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.lines = load_lines(settings)
-        self.blocklist = Blocklist.from_file(settings.prompts_dir / "blocklist.txt")
+        # Who Bublina can be (prompts/personas/); the default comes first.
+        self.personas = personas.load(settings.prompts_dir, settings.assistant_name)
+        self.default_choice = self.choose(None, None)
+        # The shared blocklist plus the personas' own (for their languages).
+        self.blocklist = personas.blocklist(settings.prompts_dir)
         self.turn_log = TurnLog(settings.logs_dir, settings.timezone, settings.log_retention_days)
         today = self.turn_log.today()
         self.limiter = TurnLimiter(
@@ -186,19 +206,40 @@ class Assistant:
 
     # ------------------------------------------------------------ helpers
 
+    def choose(self, persona: str | None, level: str | None) -> Choice:
+        """The persona and level the page asked for; unknown ones fall back to
+        plain Bublina and the persona's first level."""
+        found = self.personas.get(persona or "") or self.personas[personas.DEFAULT_PERSONA]
+        return Choice(found, found.level(level))
+
+    def enter(self, sid: str, persona: str | None, level: str | None) -> Choice:
+        """``choose``, and start a new conversation when the persona changed."""
+        choice = self.choose(persona, level)
+        if self.sessions.use_persona(sid, choice.persona.id):
+            log.info("persona switched to %s: new conversation", choice.persona.id)
+        return choice
+
+    def _voice(self, choice: Choice | None) -> tuple[str, float]:
+        """(ElevenLabs voice id, speed) for a persona and level."""
+        choice = choice or self.default_choice
+        return choice.persona.voice_id(self.settings.elevenlabs_voice_id), choice.tts_speed
+
     def line(self, key: str, language: str | None = None) -> str:
         lang = language if language in self.lines else self.settings.language
         table = self.lines.get(lang) or self.lines.get("en") or {}
         return table.get(key, "")
 
-    def line_audio(self, key: str, language: str | None = None) -> bytes | None:
+    def line_audio(self, key: str, language: str | None = None,
+                   choice: Choice | None = None) -> bytes | None:
         """Spoken version of a fixed line, cached on disk so it still works
         when ElevenLabs is down (after it was generated once)."""
         text = self.line(key, language)
         if not text:
             return None
+        voice, speed = self._voice(choice)
+        extra = f"|{speed:g}" if speed != 1.0 else ""  # old names stay valid at normal speed
         digest = hashlib.sha1(
-            f"{self.settings.elevenlabs_voice_id}|{self.settings.tts_model}|{text}".encode()
+            f"{voice}|{self.settings.tts_model}|{text}{extra}".encode()
         ).hexdigest()[:16]
         path = self.settings.cache_dir / f"line-{key}-{digest}.mp3"
         if path.exists():
@@ -207,7 +248,8 @@ class Assistant:
         if not self.settings.tts_available:
             return None
         try:
-            audio = pipeline.speak(text, language=language, settings=self.settings)
+            audio = pipeline.speak(text, language=language, settings=self.settings,
+                                   voice_id=voice, speed=speed)
         except pipeline.PipelineError as exc:
             log.error("TTS for fixed line %r failed: %s", key, exc)
             return None
@@ -218,15 +260,18 @@ class Assistant:
             log.warning("could not cache line audio: %s", exc)
         return audio
 
-    def speak_cached(self, text: str, language: str | None) -> tuple[bytes, bool]:
+    def speak_cached(self, text: str, language: str | None,
+                     choice: Choice | None = None) -> tuple[bytes, bool]:
         """Spoken reply, reusing an earlier recording of the same words.
 
         Returns ``(mp3, from_cache)``. Repeated jokes, riddles and replays cost
         no ElevenLabs characters. The oldest files go beyond TTS_CACHE_MAX_FILES.
         """
         s = self.settings
+        voice, speed = self._voice(choice)
+        extra = f"|{speed:g}" if speed != 1.0 else ""  # old names stay valid at normal speed
         digest = hashlib.sha1(
-            f"{s.elevenlabs_voice_id}|{s.tts_model}|{language}|{text}".encode()
+            f"{voice}|{s.tts_model}|{language}|{text}{extra}".encode()
         ).hexdigest()[:20]
         folder = s.cache_dir / "tts"
         path = folder / f"{digest}.mp3"
@@ -237,7 +282,7 @@ class Assistant:
             return audio, True
         except OSError:
             pass
-        audio = pipeline.speak(text, language=language, settings=s)
+        audio = pipeline.speak(text, language=language, settings=s, voice_id=voice, speed=speed)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             path.write_bytes(audio)
@@ -253,11 +298,11 @@ class Assistant:
         found = self.sessions.speakable(sid, reply_id)
         if not found or not self.settings.tts_available:
             return None
-        text, lang = found
+        text, lang, choice = found
         t0 = time.perf_counter()
         with apitrace.capture() as calls:
             try:
-                audio, cached = self.speak_cached(text, lang)
+                audio, cached = self.speak_cached(text, lang, choice)
             except pipeline.PipelineError as exc:
                 log.error("read-aloud failed: %s", exc)
                 audio = None
@@ -265,7 +310,7 @@ class Assistant:
         if audio is None:
             return None
         entry = {"session": sid[:8], "input_mode": "read_aloud", "reply_mode": "spoken",
-                 "reply": text, "language": lang,
+                 "reply": text, "language": lang, **(choice or self.default_choice).log_fields(),
                  "counted": False, "tts_chars": 0 if cached else len(text),
                  "timings_ms": {"tts": _ms(t0)}}
         try:
@@ -308,12 +353,14 @@ class Assistant:
 
     def _log(self, sid: str, input_mode: str, child_text: str | None, result: TurnResult,
              counted: bool, speak: bool, error: str | None = None,
-             usage: dict | None = None, tts_chars: int = 0) -> None:
+             usage: dict | None = None, tts_chars: int = 0,
+             choice: Choice | None = None) -> None:
         entry = {
             "session": sid[:8],
             "input_mode": input_mode,
             "reply_mode": "spoken" if speak else "text",
             "language": result.language,
+            **(choice or self.default_choice).log_fields(),
             "child": child_text,
             "reply": result.reply,
             "emotion": result.emotion,
@@ -354,42 +401,50 @@ class Assistant:
             log.exception("could not keep the API trace")
 
     def handle_voice(self, sid: str, audio: bytes, *, filename: str, content_type: str,
-                     speak: bool) -> TurnResult:
+                     speak: bool, choice: Choice | None = None) -> TurnResult:
+        """One spoken turn. ``choice`` is the persona and level (see ``enter``)."""
+        choice = choice or self.default_choice
         with apitrace.capture() as calls:
             result = self._handle_voice(sid, audio, filename=filename,
-                                        content_type=content_type, speak=speak)
+                                        content_type=content_type, speak=speak, choice=choice)
         self._keep_trace(sid, "voice", result.transcript, result.reply, result.filtered, calls)
         return result
 
     def handle_text(self, sid: str, text: str, *, speak: bool, input_mode: str = "text",
                     detected_language: str | None = None,
-                    timings: dict[str, int] | None = None) -> TurnResult:
+                    timings: dict[str, int] | None = None,
+                    choice: Choice | None = None) -> TurnResult:
+        choice = choice or self.default_choice
         with apitrace.capture() as calls:
             result = self._handle_text(sid, text, speak=speak, input_mode=input_mode,
-                                       detected_language=detected_language, timings=timings)
+                                       detected_language=detected_language, timings=timings,
+                                       choice=choice)
         self._keep_trace(sid, input_mode, result.transcript, result.reply, result.filtered,
                          calls)
         return result
 
     def _handle_voice(self, sid: str, audio: bytes, *, filename: str, content_type: str,
-                      speak: bool) -> TurnResult:
+                      speak: bool, choice: Choice) -> TurnResult:
         timings: dict[str, int] = {}
-        lang = self.settings.language
+        persona = choice.persona
+        lang = persona.language or self.settings.language
 
         if self.limit_reached():  # don't spend STT credits once the day is over
-            return self._finish_fixed(sid, "voice", None, "goodbye", "limit", lang, speak, timings)
+            return self._finish_fixed(sid, "voice", None, "goodbye", "limit", lang, speak, timings,
+                                      choice=choice)
 
         t0 = time.perf_counter()
         try:
             heard = pipeline.transcribe_full(
-                audio, filename=filename, content_type=content_type, settings=self.settings
+                audio, filename=filename, content_type=content_type, settings=self.settings,
+                languages=(persona.stt_primary, persona.stt_secondary),
             )
         except pipeline.PipelineError as exc:
             log.error("speech-to-text failed: %s", exc)
             timings["stt"] = _ms(t0)
             self._print_timings(timings)
             return self._finish_fixed(sid, "voice", None, "error", "error", lang, speak,
-                                      timings, error=str(exc))
+                                      timings, error=str(exc), choice=choice)
         timings["stt"] = _ms(t0)
 
         if not heard.text:
@@ -398,18 +453,21 @@ class Assistant:
                                 filtered="empty", language=lang,
                                 emotion=LINE_EMOTIONS["not_heard"], timings_ms=timings)
             if speak:
-                result.audio = self.line_audio("not_heard", lang)
+                result.audio = self.line_audio("not_heard", lang, choice)
             return result  # nothing said: not logged, not counted
 
         return self._handle_text(sid, heard.text, speak=speak, input_mode="voice",
-                                detected_language=heard.language, timings=timings)
+                                detected_language=heard.language, timings=timings,
+                                choice=choice)
 
     def _handle_text(self, sid: str, text: str, *, speak: bool, input_mode: str = "text",
                      detected_language: str | None = None,
-                     timings: dict[str, int] | None = None) -> TurnResult:
+                     timings: dict[str, int] | None = None,
+                     choice: Choice) -> TurnResult:
         timings = timings if timings is not None else {}
         text = (text or "").strip()[:MAX_TEXT_CHARS]
-        lang = self._language_of(text, detected_language)
+        # A persona with its own language (the English teacher) always answers in it.
+        lang = choice.persona.language or self._language_of(text, detected_language)
 
         if not text:
             return TurnResult(reply=self.line("not_heard", lang), transcript="",
@@ -417,14 +475,15 @@ class Assistant:
                               emotion=LINE_EMOTIONS["not_heard"], timings_ms=timings)
 
         if self.limit_reached():
-            return self._finish_fixed(sid, input_mode, text, "goodbye", "limit", lang, speak, timings)
+            return self._finish_fixed(sid, input_mode, text, "goodbye", "limit", lang, speak, timings,
+                                      choice=choice)
 
         # Input filter: skip Claude entirely.
         if hit := self.blocklist.find(text):
             log.info("input blocked (matched %r)", hit)
             counted = self.settings.count_blocked_turns and self._countable(speak)
             return self._finish_fixed(sid, input_mode, text, "redirect", "input", lang, speak,
-                                      timings, counted=counted)
+                                      timings, counted=counted, choice=choice)
 
         history = self.sessions.history(sid)
         summary = self.sessions.summary(sid)
@@ -435,7 +494,7 @@ class Assistant:
         try:
             answer = pipeline.think_full(history, text, summary=summary,
                                          settings=self.settings,
-                                         game=self.sessions.game(sid))
+                                         game=self.sessions.game(sid), choice=choice)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
             usage = dict(getattr(answer, "usage", None) or {})
@@ -448,7 +507,7 @@ class Assistant:
             timings["claude"] = _ms(t0)
             self._print_timings(timings)
             return self._finish_fixed(sid, input_mode, text, "error", "error", lang, speak,
-                                      timings, error=str(exc))
+                                      timings, error=str(exc), choice=choice)
         timings["claude"] = _ms(t0)
         if tool_calls:
             # Claude's time includes the tools; show both so slow ones stand out.
@@ -473,9 +532,9 @@ class Assistant:
             t0 = time.perf_counter()
             try:
                 if filtered:
-                    result.audio = self.line_audio("fallback", lang)
+                    result.audio = self.line_audio("fallback", lang, choice)
                 else:
-                    result.audio, cached = self.speak_cached(reply, lang)
+                    result.audio, cached = self.speak_cached(reply, lang, choice)
                     tts_chars = 0 if cached else len(reply)
             except pipeline.PipelineError as exc:
                 # The text reply is still shown; the child just doesn't hear it.
@@ -484,31 +543,32 @@ class Assistant:
             timings["tts"] = _ms(t0)
 
         elif not filtered and self.settings.tts_available:
-            result.reply_id = self.sessions.remember_reply(sid, reply, lang)
+            result.reply_id = self.sessions.remember_reply(sid, reply, lang, choice)
 
         self._print_timings(timings)
         counted = self._countable(speak)
         if counted:
             self.limiter.add(self.turn_log.today())
         self._log(sid, input_mode, text, result, counted, speak, error,
-                  usage=usage, tts_chars=tts_chars)
+                  usage=usage, tts_chars=tts_chars, choice=choice)
         return result
 
     def _countable(self, speak: bool) -> bool:
         return speak or self.settings.count_text_only_turns
 
     def _finish_fixed(self, sid: str, input_mode: str, child_text: str | None, line_key: str,
-                      filtered: str, lang: str, speak: bool, timings: dict[str, int],
-                      *, counted: bool = False, error: str | None = None) -> TurnResult:
+                      filtered: str | None, lang: str, speak: bool, timings: dict[str, int],
+                      *, counted: bool = False, error: str | None = None,
+                      choice: Choice | None = None) -> TurnResult:
         result = TurnResult(reply=self.line(line_key, lang), transcript=child_text,
                             filtered=filtered, language=lang,
                             emotion=LINE_EMOTIONS.get(line_key, pipeline.DEFAULT_EMOTION),
                             timings_ms=timings)
         if speak:
-            result.audio = self.line_audio(line_key, lang)
+            result.audio = self.line_audio(line_key, lang, choice)
         if counted:
             self.limiter.add(self.turn_log.today())
-        self._log(sid, input_mode, child_text, result, counted, speak, error)
+        self._log(sid, input_mode, child_text, result, counted, speak, error, choice=choice)
         return result
 
     def game_move(self, sid: str, data: dict) -> dict | None:
@@ -525,8 +585,8 @@ class Assistant:
         lang = language if language in self.lines else self.settings.language
         return games.start_from_menu(kind, options, lang, self.settings, self.sessions.game(sid))
 
-    def game_end(self, sid: str, *, speak: bool, language: str | None = None
-                 ) -> TurnResult | None:
+    def game_end(self, sid: str, *, speak: bool, language: str | None = None,
+                 choice: Choice | None = None) -> TurnResult | None:
         """The game window closed: tell Claude how it went, so Bublina can comment.
         A game from the menu gets a fixed line instead, so it never calls Claude.
 
@@ -537,12 +597,15 @@ class Assistant:
         note = slot.end()
         if note is None:
             return None
+        choice = choice or self.default_choice
         if menu:
-            lang = language if language in self.lines else self.settings.language
+            lang = choice.persona.language or (
+                language if language in self.lines else self.settings.language)
             key = MENU_GAME_LINES.get(game.status, "game_stopped")
-            return self._finish_fixed(sid, "game", note, key, None, lang, speak, {})
+            return self._finish_fixed(sid, "game", note, key, None, lang, speak, {},
+                                      choice=choice)
         return self.handle_text(sid, note, speak=speak, input_mode="game",
-                                detected_language=language)
+                                detected_language=language, choice=choice)
 
     def reset(self, sid: str) -> None:
         self.sessions.clear(sid)
