@@ -15,8 +15,11 @@
 import wordGame from "./games/word_game.js";
 import memoryGame from "./games/memory_game.js";
 import pong from "./games/pong.js";
+import numberBubbles from "./games/number_bubbles.js";
+import echoGame from "./games/echo_game.js";
 
-const GAMES = { word_game: wordGame, memory_game: memoryGame, pong };
+const GAMES = { word_game: wordGame, memory_game: memoryGame, pong, number_bubbles: numberBubbles,
+                echo_game: echoGame };
 
 export const gameModule = (state) => (state && GAMES[state.kind]) || null;
 
@@ -37,23 +40,34 @@ function draw() {
   if (done) btn.focus();
 }
 
-async function move(data) {
-  if (!current || current.busy || current.state.status !== "playing") return;
-  current.busy = true;
-  try {
-    const res = await fetch("/api/game/move", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ move: data }),
-    });
-    if (res.status === 409) { close(); return; }  // the server forgot the game (restart)
-    const body = await res.json();
-    if (body.game && current) {
-      current.state = body.game;
-      draw();
-      current.onChange(body.game);
-    }
-  } catch (e) { console.error(e); }
-  if (current) current.busy = false;
+// Moves go to the server one at a time, in order: a quick second tap waits for
+// the first one's answer instead of being lost.
+function move(data) {
+  if (!current || current.state.status !== "playing") return;
+  current.queue.push(data);
+  if (!current.busy) sendMoves(current);
+}
+
+async function sendMoves(game) {
+  game.busy = true;
+  while (current === game && game.queue.length && game.state.status === "playing") {
+    const data = game.queue.shift();
+    try {
+      const res = await fetch("/api/game/move", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ move: data }),
+      });
+      if (res.status === 409) { close(); return; }  // the server forgot the game (restart)
+      const body = await res.json();
+      if (body.game && current === game) {
+        game.state = body.game;
+        draw();
+        game.onChange(body.game);
+      }
+    } catch (e) { console.error(e); }
+  }
+  game.queue.length = 0;
+  game.busy = false;
 }
 
 // While the window is open, keys belong to the game: no push-to-talk or replay behind it.
@@ -94,7 +108,7 @@ export function openGame(state, t, { onChange = () => {}, onEnd = () => {} } = {
   document.body.classList.add("game-open");
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("keyup", onKey, true);
-  current = { state, module, t, onChange, onEnd, el, busy: false };
+  current = { state, module, t, onChange, onEnd, el, busy: false, queue: [] };
   module.mount(el.querySelector(".gw-body"), state, t, move);
   draw();
 }

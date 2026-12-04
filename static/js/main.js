@@ -392,7 +392,89 @@ const GAME_MENU = [
     icon: () => bubbleSvg("#c084fc", "cool") + bubbleSvg("#c084fc", "wink") },
   { kind: "pong", label: "pong_easy", options: { level: "easy" }, icon: () => PONG_ICON },
   { kind: "pong", label: "pong_normal", options: { level: "normal" }, icon: () => PONG_ICON + PONG_ICON },
+  // Games with a ladder of levels: one entry, a row of level chips under it (a chip
+  // starts that level; the entry starts the last one picked), and on/off chips.
+  { kind: "number_bubbles", label: "numbers", icon: () => NUMBERS_ICON, chips: "numbers",
+    levels: ["count_10", "add_10", "addsub_10", "addsub_20", "tens_100", "addsub_100",
+             "times_easy", "times_all", "divide", "muldiv_mix"], defaultLevel: "add_10" },
+  { kind: "echo_game", label: "echo", icon: () => ECHO_ICON, chips: "echo",
+    levels: ["tiny", "easy", "normal", "hard", "expert"], defaultLevel: "easy",
+    toggles: [{ id: "song", label: "song" },
+              { id: "ears_only", label: "ears", from: "normal" }] },  // ears only: from level normal up
 ];
+const NUMBERS_ICON = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="13" cy="15" r="10" fill="#93c5fd" stroke="#fff" stroke-width="2"/>' +
+  '<circle cx="28" cy="25" r="10" fill="#f9a8d4" stroke="#fff" stroke-width="2"/>' +
+  '<text x="13" y="20" text-anchor="middle" font-size="13" font-weight="700" fill="#2b2350" font-family="sans-serif">2</text>' +
+  '<text x="28" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#2b2350" font-family="sans-serif">+</text></svg>';
+const ECHO_ICON = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="9" cy="25" r="7.5" fill="#e11d48" stroke="#fff" stroke-width="2"/>' +
+  '<circle cx="21" cy="23" r="6.5" fill="#eab308" stroke="#fff" stroke-width="2"/>' +
+  '<circle cx="32" cy="21" r="5.5" fill="#3b82f6" stroke="#fff" stroke-width="2"/>' +
+  '<path d="M19 4v10.5a3 3 0 1 1-2-2.8V4h7v3h-5z" fill="#2b2350"/></svg>';
+
+// The level and on/off chips the child last picked for a game, remembered in this browser.
+function menuOptions(item) {
+  const saved = store.get("bublina.game." + item.kind);
+  let opts = {};
+  try { opts = JSON.parse(saved) || {}; } catch (e) { opts = {}; }
+  if (!item.levels.includes(opts.level)) opts.level = item.defaultLevel;
+  for (const tg of item.toggles || []) {
+    opts[tg.id] = opts[tg.id] === true && toggleShown(item, tg, opts.level);
+  }
+  return opts;
+}
+const toggleShown = (item, tg, lvl) => !tg.from || item.levels.indexOf(lvl) >= item.levels.indexOf(tg.from);
+const saveOptions = (item, opts) => store.set("bublina.game." + item.kind, JSON.stringify(opts));
+
+function chipRow(label) {
+  const row = document.createElement("div");
+  row.className = "pm-levels";
+  if (label) {
+    const l = document.createElement("span");
+    l.className = "pm-label";
+    l.textContent = label;
+    row.append(l);
+  }
+  return row;
+}
+
+function chip(text, on, onClick) {
+  const c = document.createElement("button");
+  c.type = "button";
+  c.setAttribute("role", "menuitemradio");
+  c.setAttribute("aria-checked", String(on));
+  c.classList.toggle("on", on);
+  c.textContent = text;
+  c.addEventListener("click", onClick);
+  return c;
+}
+
+// The chips under a game with levels.
+function levelChips(menu, item) {
+  const opts = menuOptions(item);
+  const texts = t[item.chips];
+  const row = chipRow(t.menu.level);
+  for (const lvl of item.levels) {
+    row.append(chip(texts.chips ? texts.chips[lvl] : texts.levels[lvl], lvl === opts.level, () => {
+      const next = { ...menuOptions(item), level: lvl };
+      saveOptions(item, next);
+      startMenuGame({ ...item, options: menuOptions(item) });
+    }));
+  }
+  menu.append(row);
+  const toggles = (item.toggles || []).filter((tg) => toggleShown(item, tg, opts.level));
+  if (!toggles.length) return;
+  const extra = chipRow("");
+  for (const tg of toggles) {
+    const c = chip(t.menu[tg.label], opts[tg.id], (e) => {
+      e.stopPropagation();  // keep the menu open: only switches the option
+      saveOptions(item, { ...menuOptions(item), [tg.id]: !opts[tg.id] });
+      buildGameMenu();
+    });
+    c.setAttribute("role", "menuitemcheckbox");
+    extra.append(c);
+  }
+  menu.append(extra);
+}
 
 function showMenu(menuId, buttonId, open) {
   const menu = $(menuId);
@@ -420,8 +502,9 @@ function buildGameMenu() {
     btn.setAttribute("role", "menuitem");
     btn.innerHTML = `<span class="gm-icon">${item.icon()}</span><span></span>`;
     btn.lastChild.textContent = t.menu[item.label];
-    btn.addEventListener("click", () => startMenuGame(item));
+    btn.addEventListener("click", () => startMenuGame(item.levels ? { ...item, options: menuOptions(item) } : item));
     menu.append(btn);
+    if (item.levels) levelChips(menu, item);
   }
 }
 

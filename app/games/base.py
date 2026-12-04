@@ -21,6 +21,17 @@ from ..config import Settings
 PLAYING, WON, LOST, GIVEN_UP, DONE = "playing", "won", "lost", "given_up", "done"
 
 
+def next_level(levels: tuple[str, ...], level: str, *, up: bool, down: bool) -> str | None:
+    """The level to suggest after a game: one up after an easy win, one down after a
+    hard loss, None to stay (or at either end of the ladder)."""
+    i = levels.index(level)
+    if up and i + 1 < len(levels):
+        return levels[i + 1]
+    if down and not up and i > 0:
+        return levels[i - 1]
+    return None
+
+
 class GameError(ValueError):
     """The game can't start or the move can't be made. The message goes back to
     Claude (at the start) or to the page (for a move)."""

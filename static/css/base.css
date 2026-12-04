@@ -266,12 +266,78 @@ body.text-input #textbox { display: flex; }
 .pong-game:not(.playing) .pg-field { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .pg-life { transition: none; } }
 
+/* number bubbles (games/number_bubbles.js): a problem, number bubbles floating under it */
+.number-bubbles { margin: .5rem 0 .2rem; display: grid; justify-items: center; gap: .7rem; }
+.nb-top, .eg-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; }
+.nb-lives, .eg-lives { display: flex; gap: .3rem; }
+.nb-life, .eg-life { width: clamp(26px, 6vw, 36px); height: clamp(26px, 6vw, 36px); transition: transform .3s, opacity .3s, filter .3s; }
+.nb-life svg, .eg-life svg { width: 100%; height: 100%; }
+.nb-life.popped, .eg-life.popped { transform: scale(.7); opacity: .3; filter: grayscale(1); }
+.nb-progress, .eg-progress { font-size: 1.1rem; font-weight: 700; color: #6b5214; }
+.nb-problem { min-height: 6.5rem; display: grid; place-items: center; gap: .3rem; padding: .4rem 1.2rem;
+              background: #fff; border-radius: 1.2rem; box-shadow: 0 3px 0 #c99a2e; min-width: min(100%, 16rem); }
+.nb-equation { font-size: clamp(2.2rem, 9vw, 3.4rem); font-weight: 800; color: var(--ink); letter-spacing: .04em;
+               font-variant-numeric: tabular-nums; }
+.nb-problem.solved .nb-equation, .nb-problem.solved .nb-question { color: #16a34a; animation: mg-pair .5s ease-out; }
+.nb-things { display: grid; grid-template-columns: repeat(var(--n), auto); gap: .1rem .35rem; font-size: clamp(1.7rem, 7vw, 2.4rem);
+             line-height: 1.15; word-break: break-all; max-width: 15rem; text-align: center; }
+.nb-question { font-size: 1.3rem; font-weight: 700; color: #6b5214; }
+.nb-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(.5rem, 3vw, 1.1rem); padding: .6rem 0 .3rem; min-height: 6.5rem; }
+.nb-bubble { --c: #93c5fd; --d: 0s; position: relative; flex: none; width: clamp(3.6rem, 16vw, 5.6rem); aspect-ratio: 1; border-radius: 50%;
+             border: 4px solid #fff; background: radial-gradient(circle at 35% 30%, #fff8 0 18%, transparent 19%), var(--c);
+             box-shadow: 0 5px 0 rgba(43,35,80,.18), inset 0 -6px 10px rgba(43,35,80,.12); cursor: pointer; padding: 0;
+             font: inherit; color: var(--ink); animation: nb-float 2.6s ease-in-out var(--d) infinite;
+             transition: transform .25s, opacity .3s; }
+.nb-num { font-size: clamp(1.6rem, 7vw, 2.2rem); font-weight: 800; font-variant-numeric: tabular-nums; }
+.nb-shine { position: absolute; top: 14%; left: 20%; width: 26%; height: 14%; border-radius: 50%; background: #fff; opacity: .7;
+            transform: rotate(-30deg); }
+.nb-bubble:hover:not(:disabled) { filter: brightness(1.07); }
+.nb-bubble:focus-visible { outline: 3px solid #d63a78; outline-offset: 3px; }
+.nb-bubble:disabled { cursor: default; }
+.nb-bubble.wobble { animation: nb-wobble .45s ease-in-out; }
+.nb-bubble.popped { opacity: .25; transform: scale(.75); filter: grayscale(1); animation: none; }
+.nb-bubble.wobble.popped { animation: nb-wobble .45s ease-in-out; }
+.nb-bubble.right { animation: nb-pop .5s ease-out forwards; }
+.nb-bubble.answer { outline: 4px dashed #16a34a; outline-offset: 3px; animation: none; }
+@keyframes nb-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
+@keyframes nb-wobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes nb-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nb-bubble, .nb-bubble.wobble, .nb-bubble.right { animation: none; }
+  .nb-life, .eg-life { transition: none; } }
+
+/* bubble echo (games/echo_game.js): singing bubbles, low and big on the left, high and small on the right */
+.echo-game { margin: .5rem 0 .2rem; display: grid; justify-items: center; gap: .7rem; }
+.eg-status { min-height: 1.6rem; font-size: 1.25rem; font-weight: 700; color: var(--ink); text-align: center; }
+.eg-bubbles { --n: 4; display: grid; grid-template-columns: repeat(var(--n), 1fr); align-items: end; gap: clamp(.3rem, 2vw, .8rem);
+              width: min(100%, calc(var(--n) * 6.5rem)); padding: .8rem 0 .2rem; }
+.eg-bubble { --c: #3b82f6; --s: 1; display: grid; justify-items: center; gap: .3rem; padding: 0; border: none; background: none;
+             cursor: pointer; font: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.eg-ball { position: relative; display: block; width: calc(100% * var(--s)); max-width: 6rem; aspect-ratio: 1; border-radius: 50%;
+           border: 4px solid #fff; background: radial-gradient(circle at 50% 50%, transparent 40%, rgba(255,255,255,.25) 100%), var(--c);
+           box-shadow: 0 5px 0 rgba(43,35,80,.2); opacity: .62; transition: opacity .12s, transform .12s, box-shadow .12s; }
+.eg-shine { position: absolute; top: 14%; left: 20%; width: 28%; height: 15%; border-radius: 50%; background: #fff; opacity: .75;
+            transform: rotate(-30deg); }
+.eg-note { font-size: .95rem; font-weight: 700; color: #6b5214; }
+.eg-bubble.lit .eg-ball { opacity: 1; transform: scale(1.14); box-shadow: 0 0 0 6px #fff, 0 0 26px 10px var(--c); }
+.eg-bubble.wait { cursor: wait; }
+.eg-bubble:disabled { cursor: default; }
+.eg-bubble:focus-visible { outline: 3px solid #d63a78; outline-offset: 3px; border-radius: 1rem; }
+.eg-bubble.wobble .eg-ball { animation: nb-wobble .45s ease-in-out; }
+.echo-game.won .eg-ball { opacity: .9; }
+.eg-replay { font: inherit; font-size: 1.1rem; font-weight: 700; padding: .45rem 1.1rem; border: none; border-radius: 999px;
+             background: #fff; color: var(--ink); cursor: pointer; box-shadow: 0 3px 0 #c99a2e; }
+.eg-replay:hover:not(:disabled) { background: #fde68a; }
+.eg-replay:disabled { opacity: .5; cursor: default; }
+.echo-game:not(.playing) .eg-replay { display: none; }
+@media (prefers-reduced-motion: reduce) { .eg-ball { transition: none; } .eg-bubble.wobble .eg-ball { animation: none; } }
+
 /* ---------- game menu (main.js): games started without Claude ---------- */
 #games[hidden] { display: none; }
 .pop-menu { position: fixed; top: 4.6rem; right: 4.2rem; z-index: 10; display: none; min-width: 240px;
              background: #fff6d9; border: 3px solid #c99a2e; border-radius: 1.2rem; padding: .7rem;
              box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: pop .2s ease-out; }
 .pop-menu.open { display: grid; gap: .45rem; }
+.pop-menu { max-height: calc(100dvh - 5.6rem); overflow-y: auto; overscroll-behavior: contain; }
 .pop-menu .gm-title { font-size: 1rem; font-weight: 700; color: #6b5214; padding: 0 .3rem .1rem; }
 .pop-menu button { display: flex; align-items: center; gap: .7rem; padding: .45rem .9rem .45rem .5rem;
                     border: none; border-radius: .9rem; background: #fff; color: var(--ink); font: inherit;
