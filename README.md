@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game, memory game, pong
+                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game, memory game, pong, number bubbles, bubble echo
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -79,6 +79,8 @@ Open <http://localhost:8000>.
 | `WORD_GAME` | `true` | Offer the word game (like hangman, with bubbles). Set `false` on a device without a screen. |
 | `MEMORY_GAME` | `true` | Offer the memory game (pexeso, 5×5 bubble cards). Set `false` on a device without a screen. |
 | `PONG` | `true` | Offer pong against Bublina (3 bubbles as lives). Set `false` on a device without a screen. |
+| `NUMBER_BUBBLES` | `true` | Offer number bubbles (maths practice in 10 levels, from counting to × and : within 100). Set `false` on a device without a screen. |
+| `ECHO_GAME` | `true` | Offer bubble echo (repeat the notes the bubbles sing, in 5 levels, songs too). Needs `MUSIC` on. Set `false` on a device without a screen or sound. |
 | `WIKIPEDIA_USER_AGENT` | `Bublina/1.0 (children's voice assistant; https://github.com/bluedragon-ctrl/bublina)` | How Bublina introduces itself to Wikipedia. It must contain a contact (web address or e-mail), or Wikipedia answers HTTP 403. |
 | `PARENT_PIN` | – | PIN for `/parent`. The page stays disabled until you change it from `change-me`. |
 | `LOG_RETENTION_DAYS` | `0` | Delete logs older than N days (`0` = keep forever). |
@@ -185,11 +187,38 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Word game** (`word_game`): hangman (*šibenice*), but nobody hangs: 8 bubbles float under the board, and every wrong letter pops one. Claude picks the word (3–12 letters, one word) and a hint such as *zvíře*; the child taps letters or types them. Accents don't matter: *C* also uncovers *Č*, so the keyboard has just A–Z. After a lost game the missing letters show in orange. `WORD_GAME=false` turns it off.
   - **Memory game** (`memory_game`): pexeso on a 5×5 grid: 12 pairs of bubble cards and Bublina in the middle square. Each card is a bubble with a colour and a face (happy, laughing, surprised, winking, silly, sleepy, in love, cool); a pair matches in both. The child turns two cards; a pair stays up, two different cards turn back after a moment. Claude only picks the level: *easy* gives every pair its own colour, *normal* uses six colours on two pairs each, so the faces matter. The layout stays on the server. `MEMORY_GAME=false` turns it off.
   - **Pong** (`pong`): the child against Bublina. The child's paddle is at the bottom (finger, mouse or arrow keys), Bublina's at the top, and the ball is a bubble. When the ball gets past Bublina the child scores; when it gets past the child, one of their 3 bubbles pops. 5 points win, 3 popped bubbles lose. The ball moves too fast for a request per frame, so the page plays the rallies and sends the totals after each point; the server keeps the score and decides when it's over. Claude only picks the level: *easy* has a slow ball and a slow Bublina, *normal* is faster. `PONG=false` turns it off.
-  - **Game menu:** the 🎮 *Hry* button in the header lists the enabled games (word game, pexeso, harder pexeso, pong, faster pong). A game picked there starts at once through `POST /api/game/start`, **without Claude**: the word game takes a random word and hint from `prompts/words.json` (edit freely; Czech and English, one word of 3–12 letters each), pexeso and pong take the level from the menu. When the window closes, Bublina says a fixed line from `prompts/lines.json` (`game_won`, `game_lost` or `game_stopped`) instead of asking Claude, so a menu game costs nothing (the spoken lines are cached like the other fixed lines) and never counts toward the daily limit. It's still logged with `input_mode` `game`. Games Claude starts from the conversation work as before.
+  - **Number bubbles** (`number_bubbles`): maths practice. A problem sits at the top (*7 + 5 = ?*) and 4–5 number bubbles float under it; the child pops the right one. A round is 10 problems and the child has 5 bubbles as lives: a wrong answer pops one and the child tries again. The server makes the problems (so the maths is always right) and the wrong answers, which are near misses a child really makes: one or two off, a ten off (a forgotten carry), a neighbour in the times table, swapped digits. Results always stay within 0–100, nothing is negative and division always comes out whole. Ten levels, roughly in the Czech school order:
+
+    | Level | Year | Problems |
+    |---|---|---|
+    | `count_10` | preschool | count up to 10 pictures (no digits) |
+    | `add_10` | 1st | addition, results up to 10 |
+    | `addsub_10` | 1st | + and − within 10 |
+    | `addsub_20` | 1st | + and − within 20, mostly crossing ten |
+    | `tens_100` | 2nd | whole tens, and tens with ones (40 + 30, 56 − 6) |
+    | `addsub_100` | 2nd–3rd | + and − within 100, with carrying (47 + 28) |
+    | `times_easy` | 2nd | times tables of 2, 3, 4, 5 and 10 |
+    | `times_all` | 2nd–3rd | the whole small times table |
+    | `divide` | 3rd | division within the times table (56 : 7) |
+    | `muldiv_mix` | 3rd | × and : mixed |
+
+    Claude picks the level, and for the last four levels can drill one table (`"table": 7`). The page writes `·` and `:` in Czech, `×` and `÷` in English. The note for Claude lists the slips (*7 × 8 (chose 54)*) and suggests a level: one up after a round with at most one mistake, one down after a lost round or three mistakes. The page shows the suggestion too. `NUMBER_BUBBLES=false` turns it off.
+  - **Bubble echo** (`echo_game`): a listening game like "Simon says". Coloured bubbles each sing a piano note, low and big on the left, high and small on the right like piano keys, with the note names (c¹ d¹ … in Czech) under them. Bublina plays a sequence and the bubbles light up; the child repeats it by tapping (or keys 1–8). Each round adds a note; a wrong tap pops one of the child's bubbles and the round starts over. Five levels:
+
+    | Level | Bubbles | Notes | Beat | Goal | Lives | Replays |
+    |---|---|---|---|---|---|---|
+    | `tiny` | 3 | C E G | 750 ms | 5 | 5 | any, and it replays by itself after a mistake |
+    | `easy` | 4 | C E G C² | 650 ms | 8 | 4 | any, and it replays by itself after a mistake |
+    | `normal` | 5 | C D E G A | 550 ms | 10 | 3 | 3 |
+    | `hard` | 6 | C D E F G A | 450 ms | 12 | 3 | 2 |
+    | `expert` | 8 | C to C² | 350 ms | 16 | 3 | 1 |
+
+    Two options on top: **song** makes the sequence the opening of a songbook song, in its own rhythm, with the bubbles on that song's notes; when the child gets to the end, the whole song plays. A song fits a level when its opening (the level's goal) needs no more notes than the level has bubbles; the tool lists the songs that fit each level, and a test checks every level keeps at least three. **Ears only** (from `normal` up) keeps the bubbles dark while they sing. The whole sequence stays on the server; the page gets only the notes of the current round. From the menu a song is picked at random and its name shown only at the end. The note for Claude suggests a level like number bubbles does. It uses the piano from the music tool, so it needs `MUSIC` on too. `ECHO_GAME=false` turns it off.
+  - **Game menu:** the 🎮 *Hry* button in the header lists the enabled games (word game, pexeso, harder pexeso, pong, faster pong, number bubbles, bubble echo). Number bubbles and bubble echo have a row of level chips under their entry: a chip starts that level, the entry itself starts the level picked last, and bubble echo has *🎶 Písnička* and *👂 Jen ucho* chips to switch the options on and off. The browser remembers the choices. A game picked there starts at once through `POST /api/game/start`, **without Claude**: the word game takes a random word and hint from `prompts/words.json` (edit freely; Czech and English, one word of 3–12 letters each), pexeso, pong, number bubbles and bubble echo take the level (and options) from the menu. When the window closes, Bublina says a fixed line from `prompts/lines.json` (`game_won`, `game_lost` or `game_stopped`) instead of asking Claude, so a menu game costs nothing (the spoken lines are cached like the other fixed lines) and never counts toward the daily limit. It's still logged with `input_mode` `game`. Games Claude starts from the conversation work as before.
   - **Adding a game:**
     1. `app/games/<kind>.py`: a subclass of `Game` (`app/games/base.py` explains each method). `tool()` is the description and input Claude sees, `start()` builds the game from Claude's input, `move()` handles one move from the page, `state()` is what the page draws (no secrets while playing), and `result()` tells Claude how it went. Set `status` to `won`, `lost` or `done` when it's over.
     2. Add the class to `GAMES` in `app/games/__init__.py`, and a setting to turn it off if you like (`enabled()`).
-    3. `static/js/games/<kind>.js`: `subtitle()` is a short line for the window and the tool card, `mount()` and `update()` draw the window and send moves, `key()` handles a real keyboard (`static/js/game.js` explains each). Import it in `game.js`, and add its title to `tool` and its texts in `i18n.js`. To offer it in the game menu too, give the class a `from_menu()` (start without Claude) and add an entry to `GAME_MENU` in `main.js`.
+    3. `static/js/games/<kind>.js`: `subtitle()` is a short line for the window and the tool card, `mount()` and `update()` draw the window and send moves, `key()` handles a real keyboard (`static/js/game.js` explains each). Import it in `game.js`, and add its title to `tool` and its texts in `i18n.js`. To offer it in the game menu too, give the class a `from_menu()` (start without Claude) and add an entry to `GAME_MENU` in `main.js` (with `levels` for a row of level chips, and `toggles` for on/off options). `next_level()` in `base.py` suggests the next level after a game.
     4. A test checks that every game has its tool and its page part.
 
 Claude may use tools at most twice per turn. Each use adds a second Claude call, about 0.5–1 s, so questions that need no tool aren't slowed down. Tool inputs and results pass through the blocklist like the reply does. They are logged, and the parent page shows them under each reply. The code is in `app/tools.py`.

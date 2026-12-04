@@ -268,6 +268,273 @@ def test_menu_starts_games_and_the_slot_remembers_it(s):
     assert not slot.menu  # Claude's game ends with Claude's comment
     import dataclasses
     off = dataclasses.replace(s, word_game_enabled=False)
-    assert games.menu_games(off) == ["memory_game", "pong"]
+    assert games.menu_games(off) == ["memory_game", "pong", "number_bubbles", "echo_game"]
     with pytest.raises(games.GameError):
         games.start_from_menu("word_game", {}, "cs", off, slot)
+
+
+# ------------------------------------------------------------ number bubbles
+
+from app.games import echo_game as echo  # noqa: E402
+from app.games import number_bubbles as nb  # noqa: E402
+
+RANGES = {  # level -> (largest operand or result, ops)
+    "count_10": (10, {"count"}), "add_10": (10, {"+"}), "addsub_10": (10, {"+", "-"}),
+    "addsub_20": (20, {"+", "-"}), "tens_100": (100, {"+", "-"}), "addsub_100": (100, {"+", "-"}),
+    "times_easy": (100, {"*"}), "times_all": (100, {"*"}), "divide": (100, {"/"}),
+    "muldiv_mix": (100, {"*", "/"}),
+}
+
+
+@pytest.mark.parametrize("level", nb.LEVEL_IDS)
+def test_number_problems_keep_to_their_level(level):
+    rng = random.Random(level)
+    most, ops = RANGES[level]
+    seen_ops = set()
+    for _ in range(1000):
+        p = nb._problem(level, None, rng)
+        a, b, ans, op = p["a"], p["b"], p["answer"], p["op"]
+        seen_ops.add(op)
+        assert op in ops
+        assert 0 <= ans <= most and 0 <= a <= most and 0 <= b <= most
+        assert ans == {"count": a, "+": a + b, "-": a - b, "*": a * b,
+                       "/": a // b if b else -1}[op]
+        if op == "/":
+            assert a % b == 0 and 2 <= b <= 10 and 1 <= ans <= 10
+        if op == "*":
+            assert p["table"] in (nb.EASY_TABLES if level == "times_easy" else range(2, 11))
+        if level == "addsub_100":
+            assert (a % 10 + b % 10 >= 10) if op == "+" else (a % 10 < b % 10)
+        if level == "tens_100":
+            assert a % 10 == 0 or b % 10 == 0 or b == a % 10
+        if level == "count_10":
+            assert 1 <= ans <= 10 and p["thing"] in nb.THINGS
+        wrong = nb._wrong_answers(p, level, rng)
+        assert len(wrong) == nb.choices_for(level) - 1 == len(set(wrong))
+        assert ans not in wrong and all((1 if op == "count" else 0) <= n <= 100 for n in wrong)
+    assert seen_ops == ops
+
+
+def test_number_round_has_ten_different_problems_and_a_drilled_table():
+    game = nb.NumberBubbles("times_all", 7, rng=random.Random(3))
+    assert len(game.problems) == nb.ROUND == len({nb.say(p) for p in game.problems})
+    assert all(p["table"] == 7 for p in game.problems)
+    for p in game.problems:
+        assert sorted(p["choices"]).count(p["answer"]) == 1
+    game = nb.NumberBubbles("divide", 4, rng=random.Random(3))
+    assert all(p["b"] == 4 for p in game.problems)
+    assert nb.NumberBubbles("add_10", 7).table is None          # a table only with × and :
+    assert nb.NumberBubbles("times_easy", 7).table is None      # times_easy: 2, 3, 4, 5, 10
+
+
+def _answer(game, right=True):
+    p = game.problems[game.index]
+    pick = p["answer"] if right else next(c for c in p["choices"]
+                                          if c != p["answer"] and c not in game.tried)
+    game.move({"problem": game.index, "answer": pick})
+    return pick
+
+
+def test_number_game_win_with_mistakes_and_next_level():
+    game = nb.NumberBubbles("addsub_20", rng=random.Random(1))
+    state = game.for_page()
+    assert "answer" not in state["problem"] and state["problem"]["choices"]
+    _answer(game, right=False)
+    assert game.lives == nb.LIVES - 1 and game.index == 0 and game.last["wrong"]
+    _answer(game)
+    while not game.finished:
+        _answer(game)
+    assert game.status == games.WON and game.right == nb.ROUND - 1
+    assert game.for_page()["problem"] is None
+    note = game.result()
+    assert "9 right the first time" in note and "chose" in note
+    assert "Suggest next level: tens_100" in note and game.suggestion() == "tens_100"
+
+
+def test_number_game_lost_and_level_down():
+    game = nb.NumberBubbles("divide", rng=random.Random(2))
+    for _ in range(nb.LIVES):
+        if len(game.tried) == len(game.problems[game.index]["choices"]) - 1:
+            _answer(game)
+        _answer(game, right=False)
+    assert game.status == games.LOST
+    assert game.for_page()["problem"]["answer"] == game.problems[game.index]["answer"]
+    assert game.suggestion() == "times_all" and "ran out" in game.result()
+    with pytest.raises(games.GameError):
+        _answer(game)
+
+
+def test_number_game_level_ends_and_stopping():
+    top = nb.NumberBubbles("muldiv_mix", rng=random.Random(4))
+    while not top.finished:
+        _answer(top)
+    assert top.suggestion() is None                          # nothing above the top level
+    bottom = nb.NumberBubbles("count_10", rng=random.Random(4))
+    for _ in range(3):
+        _answer(bottom)
+    bottom.give_up()
+    assert bottom.suggestion() is None and "stopped after 3 of 10" in bottom.result()
+
+
+@pytest.mark.parametrize("move", [{"problem": 0, "answer": 999}, {"problem": 0, "answer": True},
+                                  {"problem": 0}])
+def test_number_game_bad_moves_are_refused(move):
+    with pytest.raises(games.GameError):
+        nb.NumberBubbles("add_10").move(move)
+
+
+def test_number_game_ignores_double_taps():
+    game = nb.NumberBubbles("add_10", rng=random.Random(5))
+    first = _answer(game)
+    game.move({"problem": 0, "answer": first})               # the same tap again
+    assert game.index == 1 and game.lives == nb.LIVES and game.last == {"stale": True}
+    wrong = _answer(game, right=False)
+    game.move({"problem": 1, "answer": wrong})
+    assert game.lives == nb.LIVES - 1
+
+
+def test_number_game_tool_and_menu(s):
+    slot = games.Slot()
+    call = tools.run("number_bubbles", {"level": "times_all", "table": 8}, s, slot)
+    assert call.ok and call.input == {"level": "times_all", "table": 8}
+    assert call.game["kind"] == "number_bubbles" and "answer" not in call.game["problem"]
+    assert not tools.run("number_bubbles", {"level": "add_10", "table": 8}, s, slot).ok
+    assert not tools.run("number_bubbles", {"level": "algebra"}, s, slot).ok
+    assert games.start_from_menu("number_bubbles", {"level": "divide"}, "cs", s, slot)["level"] == "divide"
+    assert games.start_from_menu("number_bubbles", {"level": "??"}, "cs", s, slot)["level"] == "add_10"
+    import dataclasses
+    off = dataclasses.replace(s, number_bubbles_enabled=False)
+    assert "number_bubbles" not in [t["name"] for t in tools.definitions(off)]
+    assert "number_bubbles" not in games.menu_games(off)
+
+
+# ------------------------------------------------------------ bubble echo
+
+@pytest.mark.parametrize("level", echo.LEVEL_IDS)
+def test_echo_random_sequences_keep_the_rules(level):
+    lv = echo.LEVELS[level]
+    rng = random.Random(level)
+    for _ in range(300):
+        seq = echo.random_sequence(lv, rng)
+        assert len(seq) == lv.goal and all(0 <= i < lv.bubbles for i in seq)
+        for k in range(1, len(seq)):
+            if lv.no_repeats:
+                assert seq[k] != seq[k - 1]
+            if k > 1:
+                assert not seq[k] == seq[k - 1] == seq[k - 2]
+
+
+def test_echo_levels_grow_harder():
+    lvs = [echo.LEVELS[k] for k in echo.LEVEL_IDS]
+    for easier, harder in zip(lvs, lvs[1:]):
+        assert easier.bubbles < harder.bubbles and easier.note_ms > harder.note_ms
+        assert easier.goal < harder.goal and easier.lives >= harder.lives
+    for lv in lvs:
+        assert all(60 <= m <= 83 for m in lv.notes) and list(lv.notes) == sorted(set(lv.notes))
+
+
+@pytest.mark.parametrize("level", echo.LEVEL_IDS)
+def test_echo_every_level_has_songs_that_fit(level):
+    songs = echo.songs_for(level)
+    assert len(songs) >= 3, level
+    for song in songs:
+        game = echo.EchoGame(level, song)
+        assert game.song == song and len(game.notes) <= echo.LEVELS[level].bubbles
+        assert game.notes == sorted(game.notes) and len(game.sequence) == echo.LEVELS[level].goal
+
+
+def _tap(game, right=True):
+    want = game.sequence[game.pos]
+    tap = want if right else (want + 1) % len(game.notes)
+    game.move({"tap": tap, "at": game.pos, "round": game.length})
+
+
+def _play_round(game):
+    for _ in range(game.length):
+        _tap(game)
+
+
+def test_echo_game_shows_only_this_round_and_is_won():
+    game = echo.EchoGame("easy", rng=random.Random(1))
+    state = game.for_page()
+    assert state["play"] == game.sequence[:1] and state["last"] == {"play": True}
+    assert len(state["notes"]) == 4 and state["replays_left"] is None
+    _play_round(game)
+    assert game.length == 2 and game.last["round_done"] and game.last["play"]
+    assert game.for_page()["play"] == game.sequence[:2]
+    while not game.finished:
+        _play_round(game)
+    assert game.status == games.WON and game.best == 8
+    assert "played all 8 notes" in game.result() and game.suggestion() == "normal"
+    assert "tune" not in game.for_page()                     # random notes: no song to play
+
+
+def test_echo_mistakes_lives_and_replays():
+    game = echo.EchoGame("normal", rng=random.Random(2))
+    assert game.length == 2 and game.for_page()["replays_left"] == 3
+    _tap(game, right=False)
+    assert game.lives == 2 and game.pos == 0 and game.last == {"wrong": game.last["wrong"], "play": False}
+    for _ in range(3):
+        game.move({"replay": True, "round": game.length})
+    assert game.replays == 3 and game.for_page()["replays_left"] == 0
+    with pytest.raises(games.GameError):
+        game.move({"replay": True, "round": game.length})
+    _tap(game, right=False)
+    _tap(game, right=False)
+    assert game.status == games.LOST and game.suggestion() == "easy"
+    assert "before all the bubbles popped" in game.result()
+    tiny = echo.EchoGame("tiny", rng=random.Random(2))
+    _tap(tiny, right=False)
+    assert tiny.last["play"] is True                          # plays again by itself
+
+
+def test_echo_ignores_stale_taps_and_refuses_bad_ones():
+    game = echo.EchoGame("hard", rng=random.Random(3))
+    _tap(game)
+    game.move({"tap": game.sequence[0], "at": 0, "round": game.length})   # the same tap twice
+    assert game.pos == 1 and game.last == {"stale": True}
+    game.move({"tap": 0, "at": 0, "round": 99})
+    assert game.last == {"stale": True}
+    for move in ({"tap": 6, "at": 1, "round": 3}, {"tap": True, "at": 1, "round": 3}, {"round": 3}):
+        with pytest.raises(games.GameError):
+            game.move(move)
+
+
+def test_echo_song_mode_plays_the_song_at_the_end():
+    game = echo.EchoGame("tiny", "mary-lamb", rng=random.Random(4))
+    assert game.for_page()["song_title"]["en"] == "Mary Had a Little Lamb"
+    assert game.beats[0] == 1.0
+    while not game.finished:
+        _play_round(game)
+    state = game.for_page()
+    assert state["tune"]["notes"] and state["tune"]["tempo"] and "Mary" in game.result()
+
+
+def test_echo_tool_and_menu(s):
+    slot = games.Slot()
+    call = tools.run("echo_game", {"level": "normal", "song": "twinkle", "ears_only": True}, s, slot)
+    assert call.ok and call.input == {"level": "normal", "song": "twinkle", "ears_only": True}
+    assert call.game["ears_only"] and call.game["song_title"]["cs"] == "Hvězdičko, blikej"
+    unfit = next(sid for sid in echo.music.songbook() if not echo.fits(sid, "tiny"))
+    call = tools.run("echo_game", {"level": "tiny", "song": unfit}, s, slot)
+    assert not call.ok and "songs that fit" in call.result
+    assert not tools.run("echo_game", {"level": "tiny", "song": "nope"}, s, slot).ok
+    assert tools.run("echo_game", {"level": "easy", "ears_only": True}, s, slot).game["ears_only"] is False
+    page = games.start_from_menu("echo_game", {"level": "hard", "song": True}, "cs", s, slot)
+    assert page["song"] and "song_title" not in page          # a surprise until the end
+    slot.game.give_up()
+    assert "song_title" in slot.game.for_page()
+    import dataclasses
+    for off in (dataclasses.replace(s, echo_game_enabled=False), dataclasses.replace(s, music_enabled=False)):
+        assert "echo_game" not in [t["name"] for t in tools.definitions(off)]
+        assert "echo_game" not in games.menu_games(off)
+
+
+# ------------------------------------------------------------ the page knows every level
+
+def test_page_has_texts_and_menu_chips_for_every_level():
+    i18n = (STATIC / "js" / "i18n.js").read_text(encoding="utf-8")
+    main = (STATIC / "js" / "main.js").read_text(encoding="utf-8")
+    for level in (*nb.LEVEL_IDS, *echo.LEVEL_IDS):
+        assert i18n.count(f"{level}:") >= 2, level        # Czech and English
+        assert f'"{level}"' in main, level                # a chip in the game menu

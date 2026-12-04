@@ -86,6 +86,10 @@ class Settings:
     memory_game_enabled: bool = True
     # Pong against Bublina (3 bubbles as lives); the page plays the rallies.
     pong_enabled: bool = True
+    # Number bubbles (pop the right answer, counting to × and : within 100).
+    number_bubbles_enabled: bool = True
+    # Bubble echo (repeat the notes the bubbles sing, like "Simon says").
+    echo_game_enabled: bool = True
 
     parent_pin: str = ""
     log_retention_days: int = 0
@@ -149,6 +153,8 @@ class Settings:
             word_game_enabled=_bool(e("WORD_GAME"), True),
             memory_game_enabled=_bool(e("MEMORY_GAME"), True),
             pong_enabled=_bool(e("PONG"), True),
+            number_bubbles_enabled=_bool(e("NUMBER_BUBBLES"), True),
+            echo_game_enabled=_bool(e("ECHO_GAME"), True),
             parent_pin=e("PARENT_PIN", ""),
             log_retention_days=_int(e("LOG_RETENTION_DAYS"), 0),
             api_trace_turns=_int(e("API_TRACE_TURNS"), 20),
