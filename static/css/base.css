@@ -82,6 +82,19 @@ h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.9rem); font-weight: 700; line-he
 .bubble.loading .replay { animation: replay-wait 1s ease-in-out infinite; }
 @keyframes replay-wait { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .bubble.loading .replay { animation: none; opacity: .6; } }
+/* correction cards: the English teacher's "say it like this", under the child's words */
+.row.fix { justify-content: flex-end; }
+.fixcard { max-width: min(88%, 480px); margin-right: .4rem; background: #eafaf0; border: 2px dashed #3f9d68;
+           border-radius: 1.1rem; padding: .45rem .9rem .55rem; color: var(--ink); user-select: text; -webkit-user-select: text; }
+.fix-head { font-size: .95rem; font-weight: 700; color: #2f7a50; }
+.fix-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem; margin-top: .15rem;
+            font-size: clamp(1.1rem, 2.8vw, 1.35rem); font-weight: 700; }
+.fix-wrong { color: #8a6f6f; text-decoration: line-through; text-decoration-color: rgba(200, 80, 80, .55);
+             text-decoration-thickness: 2px; font-weight: 600; }
+.fix-arrow { color: #2f7a50; }
+.fix-right { color: #1f6b41; }
+.fix-note { margin-top: .15rem; font-size: 1rem; font-weight: 500; color: #4b5563; }
+
 /* tool cards: "Bublina used a tool" between the question and the answer */
 .toolcard { max-width: min(88%, 540px); margin-left: .4rem; background: #fff6d9; border: 2px dashed #c99a2e;
             border-radius: 1.1rem; padding: .5rem .9rem .55rem; color: var(--ink);

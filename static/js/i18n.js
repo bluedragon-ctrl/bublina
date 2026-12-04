@@ -17,6 +17,8 @@ export const UI = {
         // The game menu in the header: games started without asking Claude.
         // The persona menu: who Bublina is (herself, an English teacher, ...) and the level.
         persona: { title: "S kým si chceš povídat?", level: "Úroveň" },
+        // Correction cards from the English teacher (under the child's words).
+        fix: { title: "💡 Řekni to takhle", wrong: "Tvoje slova", right: "Správně" },
         menu: { button: "Hry", title: "Vyber si hru", word_game: "Hádání slov", memory_easy: "Pexeso",
                 memory_normal: "Pexeso – těžší" },
         game: { stop: "Konec hry", done: "Hotovo", result: { won: "Hurá, máš to! 🎉", lost: "Tentokrát to nevyšlo…" } },
@@ -36,6 +38,7 @@ export const UI = {
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 details: "Show how Bublina called the tool" },
         persona: { title: "Who do you want to talk to?", level: "Level" },
+        fix: { title: "💡 Say it like this", wrong: "Your words", right: "The right way" },
         menu: { button: "Games", title: "Pick a game", word_game: "Word game", memory_easy: "Memory game",
                 memory_normal: "Memory game – harder" },
         game: { stop: "Stop the game", done: "Done", result: { won: "Hooray, you did it! 🎉", lost: "Not this time…" } },

@@ -1,7 +1,7 @@
 // Start-up, talk state, settings, audio, recording and sending questions.
 import { UI } from "./i18n.js";
 import { setEmotion, setTalkState, setupLipSync, resumeLipSync, startLipSync } from "./face.js";
-import { addBubble, removeBubble, clearChat, addToolCard, addReplay } from "./chat.js";
+import { addBubble, removeBubble, clearChat, addToolCard, addReplay, addCorrection } from "./chat.js";
 import { openGame, isGameOpen } from "./game.js";
 import { bubbleSvg } from "./games/memory_game.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
@@ -191,6 +191,8 @@ async function handleResponse(res, pendingBubble) {
     if (data.transcript) { pendingBubble.textContent = data.transcript; pendingBubble.classList.remove("pending"); }
     else removeBubble(pendingBubble);
   }
+  // Correction cards go right under the child's words, before Bublina answers.
+  if (!data.filtered) for (const fix of Array.isArray(data.corrections) ? data.corrections : []) addCorrection(fix, t);
   const calls = Array.isArray(data.tools) ? data.tools : [];
   if (calls.some((c) => c.music)) preloadMusic();  // loads while Bublina speaks
   for (const c of calls) if (c.sound) prepareSounds(c.sound.sounds);

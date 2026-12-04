@@ -56,9 +56,10 @@ class FakeAPIs:
         self.summary_seen.append(summary)
         if self.fail_think:
             raise self.fail_think
-        emotion, clean = pipeline.split_emotion(self.reply)
+        body, corrections = pipeline.split_corrections(self.reply)
+        emotion, clean = pipeline.split_emotion(body)
         return pipeline.Reply(text=clean, emotion=emotion, raw=self.reply, tools=list(self.tools),
-                               usage=dict(self.usage))
+                               usage=dict(self.usage), corrections=corrections)
 
     def summarize(self, summary, messages, settings=None, client=None):
         self.summaries.append((summary, list(messages)))

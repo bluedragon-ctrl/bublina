@@ -99,6 +99,9 @@ def _result_json(result: TurnResult) -> dict:
                                                     "music", "sound", "game")
                           if k in call}
                          for call in result.tools]
+    if result.corrections and not result.filtered:
+        # Correction cards (the English teacher): shown under the child's words, never spoken.
+        body["corrections"] = result.corrections
     if result.audio:
         body["audio_base64"] = base64.b64encode(result.audio).decode("ascii")
     if result.reply_id:
@@ -387,6 +390,11 @@ def _log_page(day: str, entries: list[dict], days: list[str], assistant: Assista
             f'{e(", ".join(f"{k}={v!r}" for k, v in (c.get("input") or {}).items()))})'
             f' → {e(str(c.get("result")))}</span>{_picture_html(c.get("picture"))}'
             for c in item.get("tools") or [] if isinstance(c, dict)
+        )
+        tools_html += "".join(
+            f'<br><span class="muted">✏️ {e(str(c.get("wrong")))} → {e(str(c.get("right")))}'
+            f'{" (" + e(str(c["note"])) + ")" if c.get("note") else ""}</span>'
+            for c in item.get("corrections") or [] if isinstance(c, dict)
         )
         rows.append(
             f'<tr class="{"f" if filtered else ""}">'

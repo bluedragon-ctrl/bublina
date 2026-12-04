@@ -65,6 +65,14 @@ SOUND_CUT_OFF_NOTE = (
     "try again now: tell the child in one short sentence that the sound didn't work out."
 )
 _EMOTION_TAG = re.compile(r"\[\s*([a-zA-Z_]+)\s*\]\s*")
+# Correction cards (the English teacher): "[fix: I goed → I went | past of go]"
+# anywhere in a reply. Never spoken; the page shows a card under the child's words.
+_FIX_TAG = re.compile(r"\[\s*fix\s*:([^\[\]]*)\]", re.I)
+_FIX_CUT_OFF = re.compile(r"\[\s*fix\s*:[^\]]*$", re.I)  # a tag max_tokens cut in half
+_FIX_ARROW = re.compile(r"\s*(?:→|->|=>)\s*")
+MAX_CORRECTIONS = 2
+MAX_CORRECTION_CHARS = 80   # the wrong and the right words, each
+MAX_CORRECTION_NOTE_CHARS = 100
 # Memory notes: short, so they cost little in every later request.
 SUMMARY_MAX_TOKENS = 250
 SUMMARY_MAX_CHARS = 1200
@@ -89,6 +97,7 @@ class Reply:
     raw: str       # text with the tag, kept in the conversation history
     tools: list[tools.ToolCall] = field(default_factory=list)  # tools used, in order
     usage: dict[str, int] = field(default_factory=dict)  # tokens, summed over all calls
+    corrections: list[dict] = field(default_factory=list)  # correction cards (fix tags)
 
 
 def split_emotion(raw: str) -> tuple[str, str]:
@@ -101,6 +110,30 @@ def split_emotion(raw: str) -> tuple[str, str]:
     text = _EMOTION_TAG.sub(" ", raw)
     text = re.sub(r"[ \t]{2,}", " ", text).strip()
     return emotion, text
+
+
+def split_corrections(raw: str) -> tuple[str, list[dict]]:
+    """Return ``(text, corrections)``: the text without its fix tags, and each
+    well-formed tag as ``{"wrong", "right"[, "note"]}`` (at most MAX_CORRECTIONS).
+    Malformed tags are dropped silently: they are never spoken either way."""
+    corrections: list[dict] = []
+    for match in _FIX_TAG.finditer(raw):
+        body, _, note = match.group(1).partition("|")
+        parts = _FIX_ARROW.split(body.strip(), maxsplit=1)
+        if len(parts) != 2:
+            continue
+        wrong, right = (" ".join(p.strip(" \"'“”‘’").split()) for p in parts)
+        note = " ".join(note.split())
+        if (not wrong or not right or wrong.casefold() == right.casefold()
+                or max(len(wrong), len(right)) > MAX_CORRECTION_CHARS
+                or len(note) > MAX_CORRECTION_NOTE_CHARS
+                or len(corrections) >= MAX_CORRECTIONS):
+            continue
+        corrections.append({"wrong": wrong, "right": right, **({"note": note} if note else {})})
+    text = _FIX_CUT_OFF.sub("", _FIX_TAG.sub(" ", raw))
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r" +([.!?,])", r"\1", text).strip()
+    return text, corrections
 
 
 @dataclass
@@ -348,10 +381,12 @@ def think_full(
     max_chars = reply_tokens * REPLY_CHARS_PER_TOKEN
     if budget_raised and len(raw) > max_chars:
         raw = _trim_to_sentence(raw[:max_chars])
-    emotion, reply = split_emotion(raw)
+    body, corrections = split_corrections(raw)
+    emotion, reply = split_emotion(body)
     if not reply:
         raise PipelineError(f"Claude returned no text (stop_reason={response.stop_reason})")
-    return Reply(text=reply, emotion=emotion, raw=raw, tools=calls, usage=usage)
+    return Reply(text=reply, emotion=emotion, raw=raw, tools=calls, usage=usage,
+                 corrections=corrections)
 
 
 @functools.lru_cache(maxsize=4)
@@ -381,7 +416,7 @@ def summarize(
             continue
         who = "Child" if m.get("role") == "user" else name
         if who != "Child":
-            content = split_emotion(content)[1]
+            content = split_emotion(split_corrections(content)[0])[1]
         lines.append(f"{who}: {' '.join(content.split())}")
     prompt = (
         f"<old_notes>\n{summary.strip() or '(none yet)'}\n</old_notes>\n\n"
