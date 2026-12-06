@@ -18,7 +18,7 @@ API keys stay on the server and are never sent to the browser.
 
 You need Python 3.10 or newer.
 
-**Windows shortcut:** double-click `start.bat`. It creates `.venv`, installs the requirements (and reinstalls them whenever `requirements.txt` changes), and creates `.env` from `.env.example` on the first run. Then it starts `run.py`. Any arguments go to `run.py`, for example `start.bat --http`. The manual steps are below.
+**Windows shortcut:** double-click `start.bat`. It creates `.venv` (or, on a PC without Python, a portable Python: see [Windows without Python](#windows-without-python-portable)), installs the requirements (and reinstalls them whenever `requirements.txt` changes), and creates `.env` from `.env.example` on the first run. Then it starts `run.py`. Any arguments go to `run.py`, for example `start.bat --http`. The manual steps are below.
 
 ```bash
 python -m venv .venv
@@ -45,6 +45,24 @@ uvicorn app.server:app --reload
 Open <http://localhost:8000>.
 
 **Test without ElevenLabs:** with only `ANTHROPIC_API_KEY` set, open the gear icon ⚙︎ and choose *Input: Text* and *Reply: Text only*. The voice options stay greyed out until the ElevenLabs settings are filled in.
+
+### Windows without Python (portable)
+
+On a Windows PC where Python is not installed and you cannot install it, just double-click `start.bat`. When it finds no Python, it runs `scripts\setup-portable.bat`, which:
+
+1. downloads the official *Windows embeddable package* of Python from python.org (about 11 MB) and unpacks it into the `python` folder,
+2. points it at the Bublina folder (in its `python3XX._pth` file) and adds pip,
+3. installs the requirements into `python\Lib\site-packages`.
+
+Nothing is installed on the computer: no installer, no admin rights, no registry entries, no PATH changes. Delete the `python` folder and it is gone. From then on `start.bat` always uses `python\python.exe` if that folder exists.
+
+It needs Windows 10 (version 1803 or newer) or 11, 64-bit, because it uses the built-in `curl` and `tar`. The Bublina folder must be writable, since `.env`, `logs` and `cache` live there.
+
+**PC without access to python.org or PyPI:** run `scripts\setup-portable.bat` on any other Windows PC with internet, then copy the whole Bublina folder, `python` included, to the target PC (for example on a USB stick). Bublina itself still needs internet access to the Anthropic and ElevenLabs APIs. Leave `.env` out of copies you share, because it holds your API keys.
+
+**Another Python version:** the default is Python 3.13.9. Run `set PYTHON_VERSION=3.14.2` (any version on <https://www.python.org/ftp/python/> that has an `embed-amd64.zip`) in a Command Prompt before `scripts\setup-portable.bat`, after deleting the old `python` folder.
+
+**Tests with the portable Python:** `python\python.exe -m pytest`.
 
 ### Getting the keys
 
@@ -267,7 +285,7 @@ static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
 static/js/        main.js (talk, audio, recording), chat.js, game.js (the game window; games/: each game), face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
 static/piano/     piano samples; static/sounds/: sound effect recordings (optional)
-scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs
+scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs; setup-portable.bat: portable Python for Windows
 prompts/          common.md (shared prompt), personas/ (one folder per persona), memory-notes prompt, blocklist, fixed lines, words
 ```
 
