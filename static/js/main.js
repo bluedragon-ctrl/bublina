@@ -36,6 +36,16 @@ function setState(next) {
   $("mic").disabled = next === "thinking";
   $("send").disabled = next === "thinking" || next === "listening";
   setTalkState(next);
+  if (next === "idle") focusBox();
+}
+
+// Text mode keeps the cursor in the text box, so the child can always just type.
+// Not on touch screens, where focusing would pop up the on-screen keyboard.
+const touchOnly = window.matchMedia?.("(hover: none)").matches;
+function focusBox() {
+  if (touchOnly || effectiveMode().input !== "text" || isGameOpen()) return;
+  if ($("settings").classList.contains("open") || document.querySelector(".pop-menu.open")) return;
+  if (document.activeElement !== textInput) textInput.focus({ preventScroll: true });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,6 +63,7 @@ function applyMode() {
   const m = effectiveMode();
   body.classList.toggle("text-input", m.input === "text");
   $("mic").hidden = !config.voice_available;  // speak without leaving text mode
+  focusBox();
   document.querySelectorAll('#settings input').forEach((el) => {
     el.checked = m[el.name] === el.value;
     el.disabled = (el.value === "voice" && !config.voice_available) ||
@@ -352,12 +363,11 @@ for (const btn of [talk, $("mic")]) {
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
-// Space bar = push-to-talk, except while typing in a text field. In text mode
-// it works too (like the mic next to the text box), but not inside a game.
+// Space bar = push-to-talk in voice mode, except while typing in a text field.
+// In text mode only the mic button (mouse/touch) records; space types a space.
 const typing = () => ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) &&
                      document.activeElement.type !== "radio";
-const spaceTalks = () => !typing() && config.voice_available &&
-                         (effectiveMode().input === "voice" || !isGameOpen());
+const spaceTalks = () => !typing() && effectiveMode().input === "voice";
 document.addEventListener("keydown", (e) => {
   if (e.code !== "Space" || !spaceTalks()) return;
   e.preventDefault();
@@ -373,10 +383,16 @@ document.addEventListener("keyup", (e) => {
 // mic, or clicking the chat) goes into the text box instead of being lost.
 document.addEventListener("keydown", (e) => {
   if (effectiveMode().input !== "text" || typing() || isGameOpen() || e.defaultPrevented) return;
-  if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code === "KeyR" && replayLast) return;  // R = hear the answer again
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.activeElement?.closest?.("#settings")) return;
   textInput.focus();  // the key's character lands in the box
+});
+// A click on the page (not on a button, link or field) puts the cursor back in
+// the text box, unless the child is selecting text to copy.
+document.addEventListener("click", (e) => {
+  if (e.target.closest("button, a, input, textarea, select, label, .pop-menu, #settings")) return;
+  if (!window.getSelection()?.isCollapsed) return;
+  setTimeout(focusBox);  // after the menus have closed
 });
 window.addEventListener("blur", stopRecording);
 
@@ -580,7 +596,7 @@ function applyLanguage(lang) {
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
   $("send").textContent = t.send;
-  $("mic").title = t.holdToTalk + " (" + t.spaceKey + ")";
+  $("mic").title = t.holdToTalk;
   $("mic").setAttribute("aria-label", t.holdToTalk);
   setState("idle");
 }

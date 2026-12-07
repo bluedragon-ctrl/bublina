@@ -2,7 +2,7 @@
 export const UI = {
   cs: { lang: "cs", talk: "Mluv", listening: "Poslouchám…", thinking: "Přemýšlím…", speaking: "Mluvím…", playing: "Hraju…",
         oops: "Jejda, zamotaly se mi uši. Zkus to prosím znovu!", mic: "Potřebuju mikrofon. Požádej dospělého o pomoc.",
-        newConv: "Znovu", newConvTitle: "Nový rozhovor", placeholder: "Napiš otázku…", send: "Pošli", holdToTalk: "Drž a mluv", spaceKey: "mezerník",
+        newConv: "Znovu", newConvTitle: "Nový rozhovor", placeholder: "Napiš otázku…", send: "Pošli", holdToTalk: "Drž a mluv",
         replay: "Přehrát znovu (R)", readAloud: "Přečíst nahlas (R)",
         hint: "Drž tlačítko nebo <kbd>mezerník</kbd> · <kbd>R</kbd> zopakuje odpověď",
         // Bublina's first line in the chat, by time of day (never sent to Claude).
@@ -30,7 +30,7 @@ export const UI = {
                 lives: (n, m, s, g) => `Bublinky: ${n} z ${m} · body: ${s} z ${g}` } },
   en: { lang: "en", talk: "Talk", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…", playing: "Playing…",
         oops: "Oops, my ears got tangled, try again!", mic: "I need the microphone. Ask a grown-up for help.",
-        newConv: "Again", newConvTitle: "New conversation", placeholder: "Type a question…", send: "Send", holdToTalk: "Hold to talk", spaceKey: "space",
+        newConv: "Again", newConvTitle: "New conversation", placeholder: "Type a question…", send: "Send", holdToTalk: "Hold to talk",
         replay: "Play again (R)", readAloud: "Read aloud (R)",
         hint: "Hold the button or <kbd>space</kbd> · <kbd>R</kbd> repeats the answer",
         greeting: { dawn: "Good morning! What do you want to ask?", day: "Hi! What do you want to ask?",
