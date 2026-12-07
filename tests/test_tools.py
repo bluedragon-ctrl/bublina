@@ -327,6 +327,19 @@ def test_clean_svg_keeps_simple_shapes():
         '<polygon points="1,2 3,4 5,6" fill="pink"/></svg>')
 
 
+@pytest.mark.parametrize("example", [tools.EXAMPLE_CAT, tools.EXAMPLE_HOUSE])
+def test_drawing_examples_are_clean_and_detailed(example):
+    # Claude copies the examples' style, so they must pass the cleaner unchanged
+    # and show the 15-30 shapes the description asks for.
+    clean = tools.clean_svg(example)
+    shapes = clean.count("/>")
+    assert 15 <= shapes <= 30
+    assert clean.count("<") - clean.count("</") - 1 == shapes  # nothing was dropped
+    description = next(t["description"] for t in tools.definitions(Settings())
+                       if t["name"] == "draw_picture")
+    assert example in description
+
+
 def test_clean_svg_works_without_namespace():
     assert tools.clean_svg('<svg><rect x="1" y="2" width="3" height="4"/></svg>') == (
         SVG_OPEN + '<rect x="1" y="2" width="3" height="4"/></svg>')
@@ -357,7 +370,7 @@ def test_clean_svg_drops_anything_unsafe(bad):
 
 @pytest.mark.parametrize("svg, message", [
     ("", "empty"),
-    ("<svg>" + "<circle/>" * 600 + "</svg>", "too big"),
+    ("<svg>" + "<circle/>" * (tools.MAX_SVG_CHARS // 9 + 1) + "</svg>", "too big"),
     ('<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>', "<!"),
     ("<svg><circle", "not valid"),
     ("<html><circle/></html>", "<svg>"),

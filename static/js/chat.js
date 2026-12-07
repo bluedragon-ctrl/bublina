@@ -289,6 +289,7 @@ export function addToolCard(call, t, assistantName, { lang = "cs", player = null
     img.className = "tool-picture";
     img.alt = info.main || t.tool.draw_picture;
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(info.picture);
+    img.addEventListener("click", () => img.classList.toggle("big"));  // tap to see the details
     card.append(img);
   }
   let play = null;
