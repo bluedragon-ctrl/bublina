@@ -5,6 +5,7 @@
 // The window around it, the moves and the end are in game.js.
 
 import { bubbleSvg } from "./memory_game.js";
+import { play } from "../game_sfx.js";
 
 const W = 400, H = 520;                 // the field, in canvas units
 const PADDLE_W = 92, PADDLE_H = 16, R = 13;
@@ -88,6 +89,7 @@ function createGame(canvas, game, move) {
     if (childScored) s.score += 1; else s.missed += 1;
     s.pop = 0.01; s.popX = s.x; s.popY = s.y;
     s.flash = childScored ? "+1" : "";
+    play(childScored ? "scored" : "popped");
     s.vx = s.vy = 0;
     s.serveAt = now + SERVE_MS;
     move({ score: s.score, missed: s.missed, hits: s.hits });
@@ -116,14 +118,15 @@ function createGame(canvas, game, move) {
     if (s.serveAt) { if (now >= s.serveAt && !s.over) serve(); return; }
 
     s.x += s.vx * dt; s.y += s.vy * dt;
-    if (s.x < R) { s.x = R; s.vx = Math.abs(s.vx); }
-    if (s.x > W - R) { s.x = W - R; s.vx = -Math.abs(s.vx); }
+    if (s.x < R) { s.x = R; s.vx = Math.abs(s.vx); play("wall"); }
+    if (s.x > W - R) { s.x = W - R; s.vx = -Math.abs(s.vx); play("wall"); }
 
     // the child's paddle
     if (s.vy > 0 && s.y + R >= CHILD_Y - PADDLE_H / 2 && s.y < CHILD_Y + PADDLE_H / 2
         && Math.abs(s.x - s.child) <= PADDLE_W / 2 + R * 0.8) {
       s.y = CHILD_Y - PADDLE_H / 2 - R;
       bounce(s.child, false);
+      play("hitChild");
       s.hits += 1;
       s.aim = (Math.random() * 2 - 1) * (PADDLE_W / 2 + level.aim);  // where Bublina will aim to meet it
     }
@@ -132,6 +135,7 @@ function createGame(canvas, game, move) {
         && Math.abs(s.x - s.bublina) <= PADDLE_W / 2 + R * 0.8) {
       s.y = BUBLINA_Y + PADDLE_H / 2 + R;
       bounce(s.bublina, true);
+      play("hitBublina");
     }
     if (s.y > H + R) point(false, now);
     else if (s.y < -R) point(true, now);

@@ -1,6 +1,8 @@
 // The word game's page part: letter boxes, bubbles (a wrong guess pops one)
 // and a keyboard. The window around it, the moves and the end are in game.js.
 
+import { play } from "../game_sfx.js";
+
 const BUBBLE_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="#ff8fb8" ' +
   'fill-opacity=".85" stroke="#d63a78" stroke-width="2.5"/><ellipse cx="14" cy="13" rx="5" ry="3" ' +
   'transform="rotate(-30 14 13)" fill="#fff" opacity=".85"/></svg>';
@@ -53,6 +55,13 @@ export default {
   subtitle: (game, t) => (game.hint ? t.wordGame.hint(game.hint) : ""),
 
   result: (game, t) => (game.status === "won" ? t.wordGame.won : ""),
+
+  // A found letter chimes, a wrong one pops a bubble.
+  sound(game) {
+    const last = game.last || {};
+    if (last.hit === true) play("letterHit");
+    else if (last.hit === false) play("letterMiss");
+  },
 
   // Builds the window's content. move(data) sends a move to the server.
   mount(body, game, t, move) {
