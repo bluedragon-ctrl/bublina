@@ -33,6 +33,7 @@ function setState(next) {
   body.dataset.state = next;
   $("talk-label").textContent = next === "idle" ? t.talk : t[next];
   talk.disabled = next === "thinking";
+  $("mic").disabled = next === "thinking";
   $("send").disabled = next === "thinking" || next === "listening";
   setTalkState(next);
 }
@@ -51,6 +52,7 @@ function effectiveMode() {
 function applyMode() {
   const m = effectiveMode();
   body.classList.toggle("text-input", m.input === "text");
+  $("mic").hidden = !config.voice_available;  // speak without leaving text mode
   document.querySelectorAll('#settings input').forEach((el) => {
     el.checked = m[el.name] === el.value;
     el.disabled = (el.value === "voice" && !config.voice_available) ||
@@ -342,10 +344,13 @@ function releaseMic() {
   stream = null;
 }
 
-talk.addEventListener("pointerdown", (e) => { e.preventDefault(); talk.setPointerCapture?.(e.pointerId); startRecording(); });
-talk.addEventListener("pointerup", stopRecording);
-talk.addEventListener("pointercancel", stopRecording);
-talk.addEventListener("contextmenu", (e) => e.preventDefault());
+// Hold to talk: the big button in voice mode, the small mic next to the text box in text mode.
+for (const btn of [talk, $("mic")]) {
+  btn.addEventListener("pointerdown", (e) => { e.preventDefault(); btn.setPointerCapture?.(e.pointerId); startRecording(); });
+  btn.addEventListener("pointerup", stopRecording);
+  btn.addEventListener("pointercancel", stopRecording);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+}
 
 // Space bar = push-to-talk, except while typing in a text field.
 const typing = () => ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) &&
@@ -562,6 +567,8 @@ function applyLanguage(lang) {
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
   $("send").textContent = t.send;
+  $("mic").title = t.holdToTalk;
+  $("mic").setAttribute("aria-label", t.holdToTalk);
   setState("idle");
 }
 
