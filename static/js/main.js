@@ -7,6 +7,7 @@ import { bubbleSvg } from "./games/memory_game.js";
 import { startSky, setSkyMode, timeOfDay } from "./sky.js";
 import { playTune, stopMusic, unlockMusic, preloadMusic } from "./music.js";
 import { playSounds, stopSounds, prepareSounds } from "./sounds.js";
+import { initEasel, setEaselTexts, useEasel, loadEasel, showOnEasel, clearEasel } from "./easel.js";
 
 const $ = (id) => document.getElementById(id);
 const body = document.body, talk = $("talk"), player = $("player");
@@ -215,6 +216,9 @@ async function handleResponse(res, pendingBubble) {
     if (play) toPlay.push(play);
     await sleep(TOOL_PAUSE_MS);
   }
+  // The painter's easel shows the newest picture big (the cards keep each version).
+  const drawn = calls.filter((c) => c.picture && c.ok !== false).pop();
+  if (drawn && persona && persona.easel) showOnEasel(drawn.picture, (drawn.input || {}).title);
   const botBubble = addBubble("bot", data.reply || t.oops, data.filtered === "error" ? "oops" : "");
   setEmotion(data.emotion || "neutral");
   if (data.audio_base64) {
@@ -507,6 +511,7 @@ function showPersona() {
   $("persona").title = t.persona.title;
   $("persona").setAttribute("aria-label", `${t.persona.title} ${$("persona-label").textContent}`);
   document.body.dataset.persona = persona.id;
+  if (Boolean(persona.easel) !== body.classList.contains("easel-open")) useEasel(Boolean(persona.easel));
   buildPersonaMenu();
 }
 
@@ -575,6 +580,7 @@ async function newConversation() {
   stopSpeaking();
   setEmotion("neutral");
   clearChat();
+  clearEasel();
   releaseAudio();
   replayLast = null;
   greet();
@@ -593,6 +599,7 @@ function applyLanguage(lang) {
   $("games").title = t.menu.title;
   $("games").setAttribute("aria-label", t.menu.button);
   buildGameMenu();
+  setEaselTexts(t);
   showPersona();
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
@@ -602,6 +609,7 @@ function applyLanguage(lang) {
   setState("idle");
 }
 
+initEasel({ busy });
 mode.sky = store.get("bublina.sky") === "night" ? "night" : "live";
 const skyReady = startSky(mode.sky);
 
@@ -619,6 +627,7 @@ const skyReady = startSky(mode.sky);
   mode.input = store.get("bublina.input") || config.default_input || "voice";
   mode.reply = store.get("bublina.reply") || config.default_reply || "spoken";
   applyMode();
+  if (persona && persona.easel) loadEasel();
   await skyReady;  // the greeting follows the real time of day
   greet();
 })();

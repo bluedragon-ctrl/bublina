@@ -324,3 +324,34 @@ body.text-input #textbox { display: flex; }
 @media (prefers-reduced-motion: reduce) {
   .talk-wrap::before, .talk-wrap::after, .row { animation: none !important; }
 }
+
+/* ---------- the painter's easel (easel.js): the picture big, beside a smaller Bublina ---------- */
+#easel[hidden] { display: none; }
+#easel { display: flex; flex-direction: column; align-items: center; gap: .5rem; min-height: 0; width: 100%; }
+.easel-board { width: min(100%, 62vw, 36vh); aspect-ratio: 1; flex: none; display: grid; place-items: center;
+               background: #fff; border: 4px solid #c99a2e; border-radius: 1.2rem; overflow: hidden;
+               box-shadow: var(--shadow); }
+.easel-board img { width: 100%; height: 100%; display: block; }
+.easel-board img[hidden] { display: none; }
+/* the easel shows the picture big, so the cards in the chat keep each version small */
+body.easel-open .tool-picture:not(.big) { width: min(40vw, 170px); }
+#easel-empty { padding: 1rem; text-align: center; font-size: clamp(1rem, 3vw, 1.3rem); color: var(--ink-soft); }
+#easel-empty:empty { display: none; }
+.easel-buttons { display: flex; gap: .6rem; }
+.easel-btn { border: none; border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-weight: 700;
+             font-size: 1.1rem; height: 44px; padding: 0 1rem; display: inline-flex; align-items: center; gap: .4rem;
+             box-shadow: var(--shadow); cursor: pointer; }
+.easel-btn svg { width: 22px; height: 22px; }
+.easel-btn:active:not(:disabled) { transform: translateY(2px); }
+.easel-btn:disabled { opacity: .45; cursor: default; }
+body.easel-open .stage { flex-direction: row; justify-content: center; gap: .6rem; }
+body.easel-open #face, body.easel-open.text-input #face { width: min(18vw, 80px); height: min(18vw, 80px); align-self: flex-start; }
+body.easel-open #easel { width: auto; }
+@media (min-width: 600px) {
+  body.easel-open .stage { flex-direction: column; gap: .8rem; }
+  body.easel-open #face, body.easel-open.text-input #face { width: min(14vw, 16vh, 140px); height: min(14vw, 16vh, 140px); align-self: center; }
+  /* the picture takes the height left in the column, so the buttons stay above the controls */
+  body.easel-open .stage { justify-content: flex-start; padding-bottom: .6rem; }
+  body.easel-open #easel { width: 100%; flex: 1 1 0; container-type: inline-size; }
+  .easel-board { width: auto; flex: 1 1 0; min-height: 0; max-width: 100%; max-height: min(560px, 100cqw); }
+}

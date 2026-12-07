@@ -17,6 +17,8 @@ export const UI = {
         // The game menu in the header: games started without asking Claude.
         // The persona menu: who Bublina is (herself, an English teacher, ...) and the level.
         persona: { title: "S kým si chceš povídat?", level: "Úroveň" },
+        // The painter's easel (easel.js): the picture big, with undo.
+        easel: { undo: "Zpět", save: "Uložit", picture: "obrázek", empty: "Tady bude tvůj obrázek. Řekni, co mám nakreslit!" },
         // Correction cards from the English teacher (under the child's words).
         fix: { title: "💡 Řekni to takhle", wrong: "Tvoje slova", right: "Správně" },
         menu: { button: "Hry", title: "Vyber si hru", word_game: "Hádání slov", memory_easy: "Pexeso",
@@ -41,6 +43,7 @@ export const UI = {
                 daysMain: (d, m, r) => `Days until ${d}/${m}: ${r}`,
                 details: "Show how Bublina called the tool" },
         persona: { title: "Who do you want to talk to?", level: "Level" },
+        easel: { undo: "Undo", save: "Save", picture: "picture", empty: "Your picture will be here. Tell me what to draw!" },
         fix: { title: "💡 Say it like this", wrong: "Your words", right: "The right way" },
         menu: { button: "Games", title: "Pick a game", word_game: "Word game", memory_easy: "Memory game",
                 memory_normal: "Memory game – harder", pong_easy: "Pong", pong_normal: "Pong – faster" },

@@ -137,11 +137,13 @@ Bublina can be someone else for a while: an **English teacher** or a **painter**
   Speech-to-text listens for English first and Czech second, so a Czech answer is still understood (not turned into nonsense English). Fixed lines are the English ones, games from the menu use English words, and `ELEVENLABS_VOICE_ID_EN` can give it a native English voice. Edit the texts in `talk.md` and `levels.md`; the numbers are in `persona.json`.
 - **Painter** (`prompts/personas/painter/`): Bublina and the child make pictures together. It has only the drawing tools (`draw_picture`, `edit_picture`) and draws bigger pictures: whole scenes of 50–120 shapes (at most 160), each object in its own group so it can be moved or taken away at once. The child then changes the picture bit by bit ("add a sun", "make the house blue"). Questions on other topics get no answer in words: the painter offers to draw them instead ("Shall I draw you a volcano?") and says that plain Bublina is in the menu. Its limits are in `persona.json` (`drawing`): a picture may use up to 8,000 more output tokens, so a big one takes longer than with Bublina, and Claude keeps seeing it for 20 turns. Compare the pictures with `python scripts/draw_samples.py --persona bublina --persona painter`.
 
+  **The easel:** with the painter (`"easel": true` in `persona.json`) the picture on the screen is shown big in place of Bublina's face, which gets small (above the picture on a wide screen, beside it on a phone); the cards in the chat keep each version, small. Under the picture are two buttons. **Zpět** (undo) takes back the last drawing or change, up to 20 steps, without asking Claude (`POST /api/picture/undo`); on its next turn Claude is told that the child pressed undo and sees the picture as it is now. Ids of shapes are never reused, so an id Claude saw earlier never means another shape. **Uložit** (save) downloads the picture as a 1000×1000 PNG. After the page is reloaded, the easel asks the server for the picture (`GET /api/picture`). Undo is not logged.
+
 **How a persona is built.** The system prompt is `prompts/common.md` (who Bublina is, safety, tools, the face; shared by all) followed by the persona's `talk.md` ("How you talk") and the level's section of its `levels.md`. Both parts are cached separately, so switching the level reuses the cached start. A persona is a folder in `prompts/personas/`, with no code:
 
 ```
 prompts/personas/<id>/
-  persona.json   title (cs/en), icon, language, stt, voice_env, tools, greeting, drawing, levels
+  persona.json   title (cs/en), icon, language, stt, voice_env, tools, greeting, drawing, easel, levels
   talk.md        how this persona talks
   levels.md      one "## <level id>" section per level (only with levels)
   lines.json     fixed lines for a language lines.json lacks (e.g. "es")
@@ -159,6 +161,7 @@ prompts/personas/<id>/
 | `voice_env` | Name of a `.env` setting with this persona's ElevenLabs voice, e.g. `ELEVENLABS_VOICE_ID_EN`. Empty or missing = the normal voice. |
 | `tools` | The tools it may use, e.g. `["calculate", "draw_picture"]`. `null` = all enabled tools. |
 | `greeting` | Its first line in the chat (not sent to Claude): one line, or one per page language (`{"cs": "Ahoj!", "en": "Hi!"}`). Default: Bublina's greeting. |
+| `easel` | `true`: the page shows the picture big, with undo and save buttons (see the painter). |
 | `drawing` | How big its pictures may be, e.g. `{"max_shapes": 160, "max_svg_chars": 24000, "extra_tokens": 8000, "keep_turns": 20}`. Defaults: 80 shapes, 8,000 characters, 2,400 extra output tokens while drawing is offered, the picture shown to Claude for 6 turns. With more than 80 shapes, the drawing tool's description no longer says "15 to 30 shapes" but points to the persona's `talk.md`, which should say how big to draw. A request that may write many tokens gets a longer timeout than the usual 20 s (about 150 tokens a second). |
 | `levels` | `[{"id": "a1", "title": "A1", "max_tokens": 250, "tts_speed": 0.9}, ...]`. `max_tokens` replaces `MAX_REPLY_TOKENS`; `tts_speed` is 0.7–1.2. The first level is the default. |
 | `order` | Position in the menu (Bublina is always first). |
@@ -292,7 +295,7 @@ app/under_the_hood.py  the /parent/api page that shows them, with explanations
 app/config.py     settings from .env
 static/index.html the page's markup, including the face
 static/css/       base.css (layout, chat, controls), face.css (the face and its emotions), sky.css (the sky)
-static/js/        main.js (talk, audio, recording), chat.js, game.js (the game window; games/: each game), face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
+static/js/        main.js (talk, audio, recording), chat.js, game.js (the game window; games/: each game), easel.js (the painter's easel), face.js, sky.js, music.js, sounds.js, i18n.js (texts): plain ES modules, no build step
 static/piano/     piano samples; static/sounds/: sound effect recordings (optional)
 scripts/          make_sounds.py: recordings for the sound tool with ElevenLabs; draw_samples.py: before/after sheet of drawings; setup-portable.bat: portable Python for Windows
 prompts/          common.md (shared prompt), personas/ (one folder per persona), memory-notes prompt, blocklist, fixed lines, words

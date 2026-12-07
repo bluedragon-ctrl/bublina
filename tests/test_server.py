@@ -559,3 +559,28 @@ def test_a_picture_the_child_never_saw_is_forgotten(client, fake):
     fake.fail_think = pipeline.PipelineError("down")
     client.post("/api/chat", json={"text": "Nakresli něco"})
     assert fake.canvases_seen[-1].empty
+
+
+def test_the_easel_shows_the_picture_and_undoes_it(client, fake):
+    assert client.get("/api/picture").json() == {"picture": None, "title": "", "can_undo": False}
+    assert client.post("/api/picture/undo").status_code == 409
+    fake.on_think = lambda canvas: canvas.draw(DOT, "tečka")
+    client.post("/api/chat", json={"text": "Nakresli tečku"})
+    fake.on_think = lambda canvas: canvas.edit({"change": [{"id": "s1", "fill": "red"}]})
+    client.post("/api/chat", json={"text": "Ať je červená"})
+    shown = client.get("/api/picture").json()
+    assert 'fill="red"' in shown["picture"] and shown["can_undo"]
+
+    undone = client.post("/api/picture/undo").json()
+    assert undone["title"] == "tečka" and "red" not in undone["picture"]
+    assert len(fake.think_calls) == 2  # no Claude call
+    assert client.post("/api/picture/undo").json() == {"picture": None, "title": "",
+                                                       "can_undo": False}
+    assert client.post("/api/picture/undo").status_code == 409
+    canvas = fake.canvases_seen[-1]
+    assert "pressed the undo button 2 times" in canvas.for_claude()
+
+
+def test_config_says_which_personas_have_an_easel(client):
+    found = {p["id"]: p for p in client.get("/api/config").json()["personas"]}
+    assert found["painter"]["easel"] is True and found["bublina"]["easel"] is False

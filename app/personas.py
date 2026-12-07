@@ -3,7 +3,7 @@
 Each persona is a folder in ``prompts/personas/<id>/`` with data and prompts
 only, no code:
 
-    persona.json   title, icon, language, speech settings, tools, drawing limits, levels
+    persona.json   title, icon, language, speech settings, tools, drawing, levels
     talk.md        "How you talk": added to the system prompt after common.md
     levels.md      optional: one "## <level id>" section per level
     lines.json     optional: fixed lines for a language the shared file lacks
@@ -57,6 +57,7 @@ class Persona:
     tools: tuple[str, ...] | None = ALL_TOOLS
     greeting: dict[str, str] | None = None  # the page's first line per page language
     drawing: drawing.Limits = drawing.DEFAULT_LIMITS  # how big its pictures may be
+    easel: bool = False            # the page shows the picture big, with undo
     levels: tuple[Level, ...] = ()
     order: int = 0
 
@@ -77,7 +78,7 @@ class Persona:
     def for_page(self) -> dict:
         """What /api/config tells the page (no prompts)."""
         return {"id": self.id, "title": self.title, "icon": self.icon,
-                "language": self.language, "greeting": self.greeting,
+                "language": self.language, "greeting": self.greeting, "easel": self.easel,
                 "levels": [{"id": lv.id, "title": lv.title} for lv in self.levels]}
 
 
@@ -186,6 +187,7 @@ def _load_one(folder: Path, name: str) -> Persona:
         tools=None if tools is None else tuple(str(t) for t in tools),
         greeting=_greeting(data.get("greeting"), name),
         drawing=_drawing(folder, data.get("drawing")),
+        easel=data.get("easel") is True,
         levels=_levels(folder, data.get("levels") or [], name),
         order=int(data.get("order", 0)),
     )

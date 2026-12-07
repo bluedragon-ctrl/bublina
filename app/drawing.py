@@ -7,7 +7,8 @@ scripts, links, styles or outside files can get through (``clean_svg``).
 Each conversation keeps the picture on the child's screen on a ``Canvas``,
 with a short id on every shape (``s1``, ``s2``, ...). Claude sees it again
 with those ids and can change it bit by bit (``Canvas.edit``): remove shapes,
-change their attributes or add new ones, without drawing it all again.
+change their attributes or add new ones, without drawing it all again. The
+child can undo a drawing or a change (``Canvas.undo``); Claude is told.
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ NUMBER_LIMIT = 1000                # no coordinate far outside the canvas
 CANVAS_TURNS = 6
 MAX_EDIT_ITEMS = 40         # ids to remove, shapes to change, groups of shapes to add
 EXTRA_TOKENS = 2400         # reply budget added while the drawing tool is offered
+UNDO_STEPS = 20             # earlier pictures kept for the undo button
 
 
 @dataclass(frozen=True)
@@ -246,6 +248,8 @@ class Canvas:
         self.shapes: list[ET.Element] = []  # cleaned, each element with an "id"
         self.next_id = 1
         self.idle = 0                       # turns since it was last drawn or changed
+        self.history: list[tuple] = []      # (title, shapes) before each drawing or change
+        self.undone = 0                     # undos since Claude last saw the picture
         self._lock = threading.Lock()
 
     # -- state
@@ -256,12 +260,36 @@ class Canvas:
 
     def snapshot(self) -> tuple:
         with self._lock:
-            return self.title, copy.deepcopy(self.shapes), self.next_id, self.idle
+            return copy.deepcopy((self.title, self.shapes, self.next_id, self.idle,
+                                  self.history, self.undone))
 
     def restore(self, snapshot: tuple) -> None:
         with self._lock:
-            self.title, shapes, self.next_id, self.idle = snapshot
-            self.shapes = copy.deepcopy(shapes)
+            (self.title, self.shapes, self.next_id, self.idle, self.history,
+             self.undone) = copy.deepcopy(snapshot)
+
+    def _remember(self) -> None:
+        """Keep the picture as it is now for the undo button (lock held)."""
+        self.history.append((self.title, self.shapes))
+        del self.history[:-UNDO_STEPS]
+
+    def for_page(self) -> dict:
+        """The picture for the page's easel: SVG (None when empty), title, undo."""
+        with self._lock:
+            return {"picture": _svg(self.shapes) if self.shapes else None,
+                    "title": self.title, "can_undo": bool(self.history)}
+
+    def undo(self) -> dict:
+        """The child pressed undo: back to the picture before the last drawing or
+        change. Claude is told on its next turn. Raises PictureError when there
+        is nothing to undo."""
+        with self._lock:
+            if not self.history:
+                raise PictureError("nothing to undo")
+            self.title, self.shapes = self.history.pop()
+            self.idle, self.undone = 0, self.undone + 1
+            # next_id never goes back: an id Claude has seen keeps meaning one shape.
+        return self.for_page()
 
     def svg(self, ids: bool = False) -> str:
         with self._lock:
@@ -271,15 +299,23 @@ class Canvas:
         """One more turn went by; ``used`` when it drew or changed the picture."""
         with self._lock:
             self.idle = 0 if used else self.idle + 1
+            self.undone = 0  # Claude has seen it
 
     def for_claude(self) -> str | None:
         """The note about the picture for Claude's prompt (None: nothing to show)."""
         with self._lock:
-            if not self.shapes or self.idle >= self.limits.keep_turns:
+            undo = ""
+            if self.undone:
+                times = "once" if self.undone == 1 else f"{self.undone} times"
+                undo = (f"The child pressed the undo button {times}, so your last "
+                        f"{'change is' if self.undone == 1 else 'changes are'} gone. ")
+            if not self.shapes:
+                return (undo + "The screen is empty now.") if undo else None
+            if self.idle >= self.limits.keep_turns:
                 return None
             title = self.title if self.title and self.title != "?" else "a guessing game"
-            return ("The picture on the child's screen now (" + title + "), with an id on "
-                    "every shape. To change it, use edit_picture with these ids; for a "
+            return (undo + "The picture on the child's screen now (" + title + "), with an "
+                    "id on every shape. To change it, use edit_picture with these ids; for a "
                     "different picture, use draw_picture.\n" + _svg(self.shapes, ids=True))
 
     def _number(self, elements) -> list[str]:
@@ -300,7 +336,9 @@ class Canvas:
         elements = _clean_children(_parse(svg, self.limits.max_svg_chars))
         _check(elements, self.limits.max_shapes)
         with self._lock:
-            self.title, self.shapes, self.next_id, self.idle = title, elements, 1, 0
+            self._remember()
+            # Ids go on from the last picture's: undo can bring that one back.
+            self.title, self.shapes, self.idle = title, elements, 0
             self._number(elements)
             return _svg(self.shapes)
 
@@ -400,6 +438,7 @@ class Canvas:
 
             _check(shapes, self.limits.max_shapes)
             title = " ".join(str(change.get("title") or "").split())[:MAX_TITLE_CHARS]
+            self._remember()
             self.shapes, self.next_id, self.idle = shapes, next_id, 0
             if title:
                 self.title = title

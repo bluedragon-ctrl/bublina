@@ -113,6 +113,19 @@
     </g>
     <g class="dots"><circle cx="158" cy="34" r="4"/><circle cx="172" cy="23" r="6"/><circle cx="188" cy="11" r="8"/></g>
   </svg>
+  <div id="easel" hidden>
+    <div class="easel-board"><img id="easel-picture" alt="" hidden><span id="easel-empty"></span></div>
+    <div class="easel-buttons">
+      <button type="button" id="easel-undo" class="easel-btn" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+        <span id="easel-undo-label"></span>
+      </button>
+      <button type="button" id="easel-save" class="easel-btn" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+        <span id="easel-save-label"></span>
+      </button>
+    </div>
+  </div>
   </section>
 
   <div id="chat-wrap"><main id="chat" aria-live="polite"></main></div>

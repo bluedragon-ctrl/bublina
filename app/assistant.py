@@ -631,6 +631,16 @@ class Assistant:
         return self.handle_text(sid, note, speak=speak, input_mode="game",
                                 detected_language=language, choice=choice)
 
+    def picture(self, sid: str) -> dict:
+        """The picture on the session's screen, for the page's easel."""
+        return self.sessions.canvas(sid).for_page()
+
+    def picture_undo(self, sid: str) -> dict:
+        """The child pressed undo on the easel: the picture before the last drawing
+        or change. No Claude call; Claude hears of it on the next turn.
+        Raises drawing.PictureError when there is nothing to undo."""
+        return self.sessions.canvas(sid).undo()
+
     def reset(self, sid: str) -> None:
         self.sessions.clear(sid)
 

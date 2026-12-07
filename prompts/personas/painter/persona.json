@@ -7,5 +7,6 @@
     "cs": "Ahoj, dnes jsem malířka! Co ti mám nakreslit?",
     "en": "Hi, today I'm a painter! What shall I draw for you?"
   },
+  "easel": true,
   "drawing": { "max_shapes": 160, "max_svg_chars": 24000, "extra_tokens": 8000, "keep_turns": 20 }
 }

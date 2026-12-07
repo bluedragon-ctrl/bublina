@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .assistant import LINE_EMOTIONS, Assistant, TurnResult
-from . import games
+from . import drawing, games
 from .config import ROOT, Settings
 from .sky import sky_state
 from .under_the_hood import render as render_under_the_hood
@@ -236,6 +236,18 @@ def create_app(settings: Settings | None = None, *, warm_cache: bool = True) -> 
         if result is None:
             return JSONResponse({"error": "no game"}, status_code=409)
         return _result_json(result)
+
+    # The painter's easel: the picture on the screen, and undo (no Claude call).
+    @app.get("/api/picture")
+    def api_picture(request: Request, response: Response):
+        return assistant.picture(session_id(request, response))
+
+    @app.post("/api/picture/undo")
+    def api_picture_undo(request: Request, response: Response):
+        try:
+            return assistant.picture_undo(session_id(request, response))
+        except drawing.PictureError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
 
     @app.post("/api/voice")
     def api_voice(
