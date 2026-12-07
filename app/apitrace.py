@@ -92,10 +92,12 @@ def shorten(value):
 
 
 class TraceStore:
-    """The newest turns' API calls, in memory only (lost on restart)."""
+    """The newest turns' API calls, in memory, and optionally every turn's
+    calls on disk too (``disk``: a TurnLog writing logs/api/YYYY-MM-DD.jsonl)."""
 
-    def __init__(self, max_turns: int):
+    def __init__(self, max_turns: int, disk=None):
         self.max_turns = max(max_turns, 0)
+        self.disk = disk
         self._items: deque[dict] = deque(maxlen=self.max_turns or 1)
         self._lock = threading.Lock()
 
@@ -105,15 +107,18 @@ class TraceStore:
 
     def add(self, *, when: datetime, session: str, mode: str, child: str | None,
             reply: str | None, filtered: str | None, calls: list[dict]) -> None:
-        if not self.enabled:
+        if not self.enabled and self.disk is None:
             return
         item = {"time": when.isoformat(timespec="seconds"),
                 "session": session[:8], "mode": mode, "child": child, "reply": reply,
                 "filtered": filtered, "calls": shorten(calls)}
-        with self._lock:
-            self._items.append(item)
+        if self.max_turns:
+            with self._lock:
+                self._items.append(item)
+        if self.disk is not None:
+            self.disk.append(item)
 
     def items(self) -> list[dict]:
-        """Newest first."""
+        """Newest first (memory only)."""
         with self._lock:
             return list(reversed(self._items))
