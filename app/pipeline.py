@@ -49,7 +49,7 @@ MAX_TOOL_ROUNDS = 2
 # A picture or a tune is written as the tool's input, inside the same reply
 # budget, so rounds that offer those tools get this many tokens more. The spoken
 # text is then capped in code instead (about REPLY_CHARS_PER_TOKEN per token).
-DRAWING_EXTRA_TOKENS = 1200
+DRAWING_EXTRA_TOKENS = 2400
 MUSIC_EXTRA_TOKENS = 400
 REPLY_CHARS_PER_TOKEN = 3
 PICTURE_CUT_OFF_NOTE = (

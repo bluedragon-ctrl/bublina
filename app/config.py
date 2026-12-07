@@ -74,7 +74,7 @@ class Settings:
     encyclopedia_enabled: bool = True
     wikipedia_user_agent: str = DEFAULT_WIKIPEDIA_USER_AGENT
 
-    # Simple pictures drawn by Claude. Turn off on a device without a screen.
+    # Pictures drawn by Claude. Turn off on a device without a screen.
     drawing_enabled: bool = True
     # Tunes played on a piano in the browser (the page needs speakers, not a screen).
     music_enabled: bool = True

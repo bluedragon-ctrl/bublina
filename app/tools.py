@@ -1,5 +1,5 @@
 """Tools Claude can call: a calculator (with random numbers), the weather,
-an encyclopedia (Wikipedia), a drawing board for simple pictures, a piano
+an encyclopedia (Wikipedia), a drawing board for pictures, a piano
 for tunes (see music.py), sound effects (see sounds.py) and games the child
 plays in a window (see games/).
 
@@ -528,8 +528,8 @@ def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") ->
 # only, so no scripts, links, styles or outside files can get through.
 
 PICTURE_SIZE = 100                 # the canvas is viewBox 0 0 100 100
-MAX_SVG_CHARS = 4000
-MAX_PICTURE_ELEMENTS = 40
+MAX_SVG_CHARS = 8000
+MAX_PICTURE_ELEMENTS = 80
 MAX_PICTURE_DEPTH = 4              # nested <g> groups
 MAX_PATH_COMMANDS = 200
 MAX_TITLE_CHARS = 60
@@ -548,6 +548,64 @@ _PATH = re.compile(r"[MmLlHhVvCcSsQqTtAaZz\d.,\s-]{2,3000}")
 _PATH_COMMAND = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]")
 _TRANSFORM = re.compile(r"\s*((translate|rotate|scale)\(\s*-?[\d.]+(\s*[,\s]\s*-?[\d.]+){0,2}\s*\)\s*){1,3}")
 NUMBER_LIMIT = 1000                # no coordinate far outside the canvas
+
+# The two examples in the tool description. Claude copies their style more than
+# it follows the rules, so they show the layers we want: outlines, features,
+# patterns, light and a bit of setting. A test checks that they pass clean_svg.
+EXAMPLE_CAT = (
+    '<svg viewBox="0 0 100 100">'
+    '<ellipse cx="50" cy="91" rx="36" ry="4" fill="#9c9"/>'
+    '<path d="M68 84 q24 -2 18 -28 q-1 -5 -6 -2 q3 18 -14 22 z" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
+    '<ellipse cx="50" cy="68" rx="22" ry="21" fill="orange" stroke="#333" stroke-width="2"/>'
+    '<ellipse cx="50" cy="73" rx="12" ry="14" fill="#fed"/>'
+    '<path d="M29 64 h6 M28 71 h6 M71 64 h-6 M72 71 h-6" stroke="chocolate" stroke-width="2" stroke-linecap="round"/>'
+    '<ellipse cx="40" cy="87" rx="8" ry="5" fill="orange" stroke="#333" stroke-width="2"/>'
+    '<ellipse cx="60" cy="87" rx="8" ry="5" fill="orange" stroke="#333" stroke-width="2"/>'
+    '<polygon points="30,34 31,9 48,23" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
+    '<polygon points="70,34 69,9 52,23" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
+    '<polygon points="33,28 34,15 43,23" fill="pink"/>'
+    '<polygon points="67,28 66,15 57,23" fill="pink"/>'
+    '<circle cx="50" cy="37" r="21" fill="orange" stroke="#333" stroke-width="2"/>'
+    '<path d="M50 17 v7 M43 18 l2 6 M57 18 l-2 6" stroke="chocolate" stroke-width="2" stroke-linecap="round"/>'
+    '<ellipse cx="43" cy="26" rx="7" ry="3" fill="white" opacity=".35"/>'
+    '<ellipse cx="42" cy="35" rx="5" ry="6" fill="white" stroke="#333" stroke-width="1"/>'
+    '<ellipse cx="58" cy="35" rx="5" ry="6" fill="white" stroke="#333" stroke-width="1"/>'
+    '<ellipse cx="42" cy="36" rx="2" ry="4"/>'
+    '<ellipse cx="58" cy="36" rx="2" ry="4"/>'
+    '<circle cx="43" cy="34" r="1" fill="white"/>'
+    '<circle cx="59" cy="34" r="1" fill="white"/>'
+    '<circle cx="35" cy="45" r="3" fill="hotpink" opacity=".4"/>'
+    '<circle cx="65" cy="45" r="3" fill="hotpink" opacity=".4"/>'
+    '<polygon points="47,43 53,43 50,46" fill="pink" stroke="#333" stroke-width="1" stroke-linejoin="round"/>'
+    '<path d="M50 46 q-2 4 -6 2 M50 46 q2 4 6 2 M36 44 l-12 -2 M36 47 l-11 3 M64 44 l12 -2 M64 47 l11 3" fill="none" stroke="#333" stroke-width="1" stroke-linecap="round"/>'
+    '</svg>'
+)
+EXAMPLE_HOUSE = (
+    '<svg viewBox="0 0 100 100">'
+    '<circle cx="14" cy="14" r="8" fill="gold" stroke="#333" stroke-width="2"/>'
+    '<path d="M68 18 q-4 -4 0 -8 q4 -4 0 -8" fill="none" stroke="gray" stroke-width="2" stroke-linecap="round"/>'
+    '<rect x="64" y="20" width="8" height="18" fill="firebrick" stroke="#333" stroke-width="2"/>'
+    '<path d="M2 86 q48 -8 96 0 v12 h-96 z" fill="yellowgreen" stroke="#333" stroke-width="2"/>'
+    '<rect x="24" y="46" width="52" height="38" fill="#fd8" stroke="#333" stroke-width="2"/>'
+    '<path d="M28 52 h6 M64 70 h7 M29 78 h6 M66 50 h6" stroke="#c94" stroke-width="1" stroke-linecap="round"/>'
+    '<polygon points="16,48 50,16 84,48" fill="red" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
+    '<path d="M30 39 h40 M40 29 h20" stroke="darkred" stroke-width="1"/>'
+    '<rect x="44" y="62" width="12" height="22" fill="sienna" stroke="#333" stroke-width="2"/>'
+    '<circle cx="53" cy="74" r="1.5" fill="gold"/>'
+    '<polygon points="44,84 56,84 60,96 40,96" fill="tan" stroke="#333" stroke-width="1"/>'
+    '<rect x="29" y="54" width="11" height="11" fill="skyblue" stroke="#333" stroke-width="2"/>'
+    '<rect x="60" y="54" width="11" height="11" fill="skyblue" stroke="#333" stroke-width="2"/>'
+    '<path d="M34.5 54 v11 M29 59.5 h11 M65.5 54 v11 M60 59.5 h11" stroke="#333" stroke-width="1"/>'
+    '<polygon points="30,56 33,55 30,58" fill="white" opacity=".7"/>'
+    '<polygon points="61,56 64,55 61,58" fill="white" opacity=".7"/>'
+    '<circle cx="15" cy="80" r="9" fill="green" stroke="#333" stroke-width="2"/>'
+    '<circle cx="86" cy="80" r="8" fill="green" stroke="#333" stroke-width="2"/>'
+    '<circle cx="12" cy="77" r="2" fill="pink"/>'
+    '<circle cx="18" cy="82" r="2" fill="pink"/>'
+    '<circle cx="84" cy="77" r="2" fill="yellow"/>'
+    '<circle cx="89" cy="82" r="2" fill="yellow"/>'
+    '</svg>'
+)
 
 
 def _clean_attr(name: str, value: str) -> str | None:
@@ -695,38 +753,34 @@ def definitions(settings: Settings) -> list[dict]:
         tools.append({
             "name": "draw_picture",
             "description": (
-                "Draws a simple picture on the child's screen. Use it when the child asks you to "
+                "Draws a picture on the child's screen. Use it when the child asks you to "
                 "draw or show something, or in a drawing game (you draw, the child guesses). "
                 "Write the picture as SVG on a 100 x 100 canvas: <svg viewBox=\"0 0 100 100\"> "
                 "with only these shapes: circle, ellipse, rect, line, polyline, polygon, path "
                 "and g (groups). Allowed attributes: coordinates and sizes, fill, stroke, "
                 "stroke-width, stroke-linecap, stroke-linejoin, opacity and transform "
                 "(translate, rotate, scale). No text, no style, no images, no gradients. "
-                "Keep it very simple, like a cheerful sticker a five-year-old would draw: "
-                "5 to 15 big shapes, flat colours, thick dark outlines (stroke=\"#333\" "
-                "stroke-width=\"2\"), whole numbers. Use most of the canvas, roughly from 10 "
-                "to 90, with the thing in the middle. Parts must touch or overlap; nothing "
-                "floats. Draw back parts first (legs, tail, far wing), then the body, then the "
-                "head and face. Show what makes the thing recognisable, bigger than in real "
-                "life: the giraffe's long neck, the elephant's trunk, the dragon's spikes, "
-                "wings and fire. "
-                "Use colour names (red, orange, gold, green, skyblue, royalblue, purple, pink, "
-                "brown, black, white, gray) or #rgb. Example, a cat face: "
-                '<svg viewBox="0 0 100 100"><polygon points="25,40 30,12 48,32" fill="orange" '
-                'stroke="#333" stroke-width="2"/><polygon points="75,40 70,12 52,32" '
-                'fill="orange" stroke="#333" stroke-width="2"/><circle cx="50" cy="55" r="32" '
-                'fill="orange" stroke="#333" stroke-width="2"/><circle cx="38" cy="50" r="4"/>'
-                '<circle cx="62" cy="50" r="4"/><polygon points="46,62 54,62 50,67" fill="pink"/>'
-                '</svg> Example, a pig from the side: <svg viewBox="0 0 100 100">'
-                '<rect x="26" y="58" width="9" height="22" fill="pink" stroke="#333" '
-                'stroke-width="2"/><rect x="54" y="58" width="9" height="22" fill="pink" '
-                'stroke="#333" stroke-width="2"/><path d="M18 50 q-8 -4 -4 -12" fill="none" '
-                'stroke="#333" stroke-width="2"/><ellipse cx="44" cy="52" rx="28" ry="19" '
-                'fill="pink" stroke="#333" stroke-width="2"/><polygon points="64,32 67,18 78,30" '
-                'fill="pink" stroke="#333" stroke-width="2"/><circle cx="72" cy="42" r="15" '
-                'fill="pink" stroke="#333" stroke-width="2"/><ellipse cx="86" cy="46" rx="5" '
-                'ry="7" fill="hotpink" stroke="#333" stroke-width="2"/><circle cx="76" cy="38" '
-                'r="2"/></svg>'
+                "Draw it like a lively picture-book illustration: 15 to 30 shapes, flat "
+                "colours, one clear thing in the middle using most of the canvas (roughly 10 "
+                "to 90). Build it in layers, back to front: "
+                "1. a little setting, if it fits: ground, grass, water, sky or a sun; "
+                "2. back parts (far legs, tail, far wing); "
+                "3. the big body parts with thick dark outlines (stroke=\"#333\" "
+                "stroke-width=\"2\"); use path with curves (q, c) for animals and plants; "
+                "4. features: inner ears, paws, eyes with a pupil and a white shine dot, nose, "
+                "mouth, windows, wheels with hubs, leaves; "
+                "5. patterns with thin lines (stroke-width=\"1\") or small shapes: spots, "
+                "stripes, scales, feathers, bricks, fur; several lines can share one path "
+                "(\"M10 10 h5 M10 15 h5\"); "
+                "6. light: a soft highlight on big shapes (white with opacity=\".35\") and "
+                "pink cheeks. "
+                "Parts must touch or overlap; nothing floats. Show what makes the thing "
+                "recognisable, bigger than in real life: the giraffe's long neck, the "
+                "elephant's trunk, the dragon's spikes, wings and fire. Details must not hide "
+                "the main shape. Whole numbers, or one decimal for small details. "
+                "Use colour names (red, orange, gold, yellowgreen, green, skyblue, royalblue, "
+                "purple, pink, hotpink, brown, sienna, tan, black, white, gray) or #rgb. "
+                "Example, a cat: " + EXAMPLE_CAT + " Example, a house: " + EXAMPLE_HOUSE
             ),
             "input_schema": {
                 "type": "object",
