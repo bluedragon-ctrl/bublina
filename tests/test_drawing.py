@@ -154,3 +154,42 @@ def test_edit_picture_comes_and_goes_with_drawing():
     canvas = drawing.Canvas()
     canvas.draw(CAT, "x")
     assert tools.run("edit_picture", {"remove": ["s5"]}, off, canvas=canvas).ok is False
+
+
+# ------------------------------------------------------------------ bigger pictures (a persona's limits)
+
+def _circles(n):
+    return "<svg>" + '<circle cx="5" cy="5" r="1"/>' * n + "</svg>"
+
+
+def test_a_persona_can_allow_bigger_pictures():
+    small, big = drawing.Canvas(), drawing.Canvas(drawing.Limits(max_shapes=150,
+                                                                  max_svg_chars=20000))
+    picture = _circles(120)  # more shapes and characters than the defaults allow
+    with pytest.raises(drawing.PictureError, match="too detailed"):
+        small.draw(picture, "kruhy")
+    big.draw(picture, "kruhy")
+    with pytest.raises(drawing.PictureError, match="too detailed"):
+        big.edit({"add": [{"shapes": '<circle r="1"/>' * 31}]})
+    big.edit({"add": [{"shapes": '<circle r="1"/>' * 30}]})
+    with pytest.raises(drawing.PictureError, match="under 20000"):
+        big.draw("<svg>" + " " * 20000 + '<circle r="1"/></svg>', "x")
+
+
+def test_a_persona_can_keep_the_picture_in_view_longer():
+    c = drawing.Canvas(drawing.Limits(keep_turns=10))
+    c.draw(CAT, "kočka")
+    for _ in range(9):
+        c.turn_done(used=False)
+    assert c.for_claude()
+    c.turn_done(used=False)
+    assert c.for_claude() is None
+
+
+def test_the_tool_says_how_big_a_bigger_picture_may_be():
+    def description(limits=drawing.DEFAULT_LIMITS):
+        return next(t["description"] for t in tools.definitions(Settings(), limits)
+                    if t["name"] == "draw_picture")
+    assert "15 to 30 shapes" in description()
+    bigger = description(drawing.Limits(max_shapes=160))
+    assert "15 to 30" not in bigger and "at most 160" in bigger

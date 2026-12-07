@@ -7,7 +7,7 @@ import httpx
 import pytest
 import respx
 
-from app import personas, pipeline, tools
+from app import drawing, personas, pipeline, tools
 from app.config import PROMPTS_DIR, Settings, load_lines
 from app.safety import Blocklist
 from tests.test_pipeline import FakeClient, _msg, _text
@@ -127,6 +127,34 @@ def test_persona_blocklist_and_lines_are_added(tmp_path):
     assert Blocklist.from_file(prompts / "blocklist.txt").find("palabrota") is None
 
 
+def test_drawing_limits_come_from_persona_json(tmp_path):
+    prompts = _copy_prompts(tmp_path)
+    _add_persona(prompts, "big", {"drawing": {"max_shapes": 200, "keep_turns": 12}})
+    big = _all(prompts)["big"]
+    assert big.drawing == drawing.Limits(max_shapes=200, keep_turns=12)
+    assert big.drawing.max_svg_chars == drawing.MAX_SVG_CHARS  # not set: the default
+    assert _all(prompts)["bublina"].drawing == drawing.DEFAULT_LIMITS
+
+
+@pytest.mark.parametrize("bad", [{"max_shapes": 5000}, {"max_shapes": "many"},
+                                 {"max_shapes": True}, {"colours": 3}, ["max_shapes"]])
+def test_bad_drawing_limits_are_an_error(tmp_path, bad):
+    prompts = _copy_prompts(tmp_path)
+    _add_persona(prompts, "big", {"drawing": bad})
+    with pytest.raises(personas.PersonaError, match="big: drawing"):
+        _all(prompts)
+
+
+def test_greeting_can_differ_per_page_language(tmp_path):
+    prompts = _copy_prompts(tmp_path)
+    _add_persona(prompts, "one", {"greeting": "Hi {ASSISTANT_NAME}"})
+    _add_persona(prompts, "two", {"greeting": {"cs": "Ahoj", "en": "Hello"}})
+    found = _all(prompts)
+    assert found["one"].greeting == {"cs": "Hi Bublina", "en": "Hi Bublina"}
+    assert found["two"].for_page()["greeting"] == {"cs": "Ahoj", "en": "Hello"}
+    assert found["bublina"].greeting is None
+
+
 # ------------------------------------------------------------------ Claude, STT, TTS
 
 
@@ -154,6 +182,29 @@ def test_persona_tools_limit_what_claude_sees(s, tmp_path):
     pipeline.think_full([], "2+2", settings=s2, client=client, choice=personas.Choice(maths, None))
     assert [t["name"] for t in client.kwargs["tools"]] == ["calculate"]
     assert client.kwargs["max_tokens"] == 300  # no levels: MAX_REPLY_TOKENS, no picture budget
+
+
+def test_painter_only_draws_and_draws_bigger(s):
+    painter = _all()["painter"]
+    assert set(painter.tools) == {"draw_picture", "edit_picture"}
+    assert painter.drawing.max_shapes > drawing.MAX_PICTURE_ELEMENTS
+    canvas = drawing.Canvas()
+    client = FakeClient(_msg(_text("[happy] Co ti mám nakreslit?")))
+    pipeline.think_full([], "Ahoj", settings=s, client=client, canvas=canvas,
+                        choice=personas.Choice(painter, None))
+    assert [t["name"] for t in client.kwargs["tools"]] == ["draw_picture", "edit_picture"]
+    draw = client.kwargs["tools"][0]["description"]
+    assert f"at most {painter.drawing.max_shapes}" in draw
+    assert client.kwargs["max_tokens"] == 300 + painter.drawing.extra_tokens
+    # A long answer may take longer than the usual timeout.
+    assert client.kwargs["timeout"] == client.kwargs["max_tokens"] / pipeline.CLAUDE_TOKENS_PER_SECOND
+    assert canvas.limits == painter.drawing
+
+
+def test_usual_requests_keep_the_clients_timeout(s):
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "Ahoj", settings=s, client=client)
+    assert "timeout" not in client.kwargs
 
 
 @respx.mock

@@ -15,6 +15,7 @@ import copy
 import re
 import threading
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 
 
 class PictureError(Exception):
@@ -23,7 +24,7 @@ class PictureError(Exception):
 
 
 PICTURE_SIZE = 100                 # the canvas is viewBox 0 0 100 100
-MAX_SVG_CHARS = 8000
+MAX_SVG_CHARS = 8000               # the defaults; a persona may allow more (Limits)
 MAX_PICTURE_ELEMENTS = 80
 MAX_PICTURE_DEPTH = 4              # nested <g> groups
 MAX_PATH_COMMANDS = 200
@@ -43,6 +44,29 @@ _PATH = re.compile(r"[MmLlHhVvCcSsQqTtAaZz\d.,\s-]{2,3000}")
 _PATH_COMMAND = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]")
 _TRANSFORM = re.compile(r"\s*((translate|rotate|scale)\(\s*-?[\d.]+(\s*[,\s]\s*-?[\d.]+){0,2}\s*\)\s*){1,3}")
 NUMBER_LIMIT = 1000                # no coordinate far outside the canvas
+
+# Claude sees the picture again for this many turns after it last drew or
+# changed it; after that the child has moved on and it only costs tokens.
+CANVAS_TURNS = 6
+MAX_EDIT_ITEMS = 40         # ids to remove, shapes to change, groups of shapes to add
+EXTRA_TOKENS = 2400         # reply budget added while the drawing tool is offered
+
+
+@dataclass(frozen=True)
+class Limits:
+    """How big a picture may be. A persona can allow more ("drawing" in persona.json)."""
+    max_shapes: int = MAX_PICTURE_ELEMENTS
+    max_svg_chars: int = MAX_SVG_CHARS
+    extra_tokens: int = EXTRA_TOKENS    # reply budget for one picture
+    keep_turns: int = CANVAS_TURNS      # turns Claude keeps seeing the picture
+
+
+DEFAULT_LIMITS = Limits()
+# What a persona may set at most: bigger pictures make the turn slow and the
+# picture shown to Claude on every turn long.
+LIMIT_RANGES = {"max_shapes": (10, 400), "max_svg_chars": (1000, 60000),
+                "extra_tokens": (500, 16000), "keep_turns": (1, 30)}
+
 
 # The two examples in the tool description. Claude copies their style more than
 # it follows the rules, so they show the layers we want: outlines, features,
@@ -128,12 +152,12 @@ def _clean_attr(name: str, value: str) -> str | None:
 
 
 
-def _parse(svg: str) -> ET.Element:
+def _parse(svg: str, max_chars: int = MAX_SVG_CHARS) -> ET.Element:
     svg = str(svg or "").strip()
     if not svg:
         raise PictureError("empty picture")
-    if len(svg) > MAX_SVG_CHARS:
-        raise PictureError(f"picture too big: keep it under {MAX_SVG_CHARS} characters")
+    if len(svg) > max_chars:
+        raise PictureError(f"picture too big: keep it under {max_chars} characters")
     if "<!" in svg:  # DOCTYPE, ENTITY, CDATA: never needed for a drawing
         raise PictureError("picture must not contain <! declarations")
     try:
@@ -172,9 +196,9 @@ def _has_shape(elements) -> bool:
     return any(el.tag != "g" or _has_shape(list(el)) for el in elements)
 
 
-def _check(elements: list[ET.Element]) -> None:
-    if _count(elements) > MAX_PICTURE_ELEMENTS:
-        raise PictureError(f"picture too detailed: at most {MAX_PICTURE_ELEMENTS} shapes")
+def _check(elements: list[ET.Element], max_shapes: int = MAX_PICTURE_ELEMENTS) -> None:
+    if _count(elements) > max_shapes:
+        raise PictureError(f"picture too detailed: at most {max_shapes} shapes")
     if not _has_shape(elements):
         raise PictureError("picture has no shapes")
 
@@ -194,20 +218,14 @@ def _svg(elements, ids: bool = False) -> str:
             f'{PICTURE_SIZE}">{"".join(_text(el, ids) for el in elements)}</svg>')
 
 
-def clean_svg(svg: str) -> str:
+def clean_svg(svg: str, limits: Limits = DEFAULT_LIMITS) -> str:
     """Rebuild ``svg`` from allowed shapes only. Raises PictureError if nothing usable is left."""
-    elements = _clean_children(_parse(svg))
-    _check(elements)
+    elements = _clean_children(_parse(svg, limits.max_svg_chars))
+    _check(elements, limits.max_shapes)
     return _svg(elements)
 
 
 # ---------------------------------------------------------------- the canvas
-
-# Claude sees the picture again for this many turns after it last drew or
-# changed it; after that the child has moved on and it only costs tokens.
-CANVAS_TURNS = 6
-MAX_EDIT_ITEMS = 40         # ids to remove, shapes to change, groups of shapes to add
-
 
 def _as_list(value) -> list:
     if value is None or value == "":
@@ -219,9 +237,11 @@ class Canvas:
     """The picture on one conversation's screen, with an id on every shape.
 
     Changes are all-or-nothing: an edit that fails leaves the picture as it was.
+    ``limits`` are the persona's (set for every turn, see pipeline.think_full).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, limits: Limits = DEFAULT_LIMITS) -> None:
+        self.limits = limits
         self.title = ""
         self.shapes: list[ET.Element] = []  # cleaned, each element with an "id"
         self.next_id = 1
@@ -255,7 +275,7 @@ class Canvas:
     def for_claude(self) -> str | None:
         """The note about the picture for Claude's prompt (None: nothing to show)."""
         with self._lock:
-            if not self.shapes or self.idle >= CANVAS_TURNS:
+            if not self.shapes or self.idle >= self.limits.keep_turns:
                 return None
             title = self.title if self.title and self.title != "?" else "a guessing game"
             return ("The picture on the child's screen now (" + title + "), with an id on "
@@ -277,8 +297,8 @@ class Canvas:
 
     def draw(self, svg: str, title: str) -> str:
         """Replace the picture. Returns the cleaned SVG for the page."""
-        elements = _clean_children(_parse(svg))
-        _check(elements)
+        elements = _clean_children(_parse(svg, self.limits.max_svg_chars))
+        _check(elements, self.limits.max_shapes)
         with self._lock:
             self.title, self.shapes, self.next_id, self.idle = title, elements, 1, 0
             self._number(elements)
@@ -359,7 +379,7 @@ class Canvas:
                 svg = str(item.get("shapes", "")).strip()
                 if not svg.startswith("<svg"):
                     svg = f"<svg>{svg}</svg>"
-                new = _clean_children(_parse(svg))
+                new = _clean_children(_parse(svg, self.limits.max_svg_chars))
                 if not _has_shape(new):
                     raise PictureError("nothing to add: no allowed shapes")
                 self.next_id, saved = next_id, self.next_id
@@ -378,7 +398,7 @@ class Canvas:
                 else:
                     shapes.extend(new)
 
-            _check(shapes)
+            _check(shapes, self.limits.max_shapes)
             title = " ".join(str(change.get("title") or "").split())[:MAX_TITLE_CHARS]
             self.shapes, self.next_id, self.idle = shapes, next_id, 0
             if title:

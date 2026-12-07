@@ -3,7 +3,7 @@
 Each persona is a folder in ``prompts/personas/<id>/`` with data and prompts
 only, no code:
 
-    persona.json   title, icon, language, speech settings, tools, levels
+    persona.json   title, icon, language, speech settings, tools, drawing limits, levels
     talk.md        "How you talk": added to the system prompt after common.md
     levels.md      optional: one "## <level id>" section per level
     lines.json     optional: fixed lines for a language the shared file lacks
@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import drawing
 from .safety import Blocklist
 
 DEFAULT_PERSONA = "bublina"
@@ -54,7 +55,8 @@ class Persona:
     stt_secondary: str | None = None
     voice_env: str | None = None   # name of the .env setting with this persona's voice
     tools: tuple[str, ...] | None = ALL_TOOLS
-    greeting: str | None = None    # the page's first line; None = the usual greeting
+    greeting: dict[str, str] | None = None  # the page's first line per page language
+    drawing: drawing.Limits = drawing.DEFAULT_LIMITS  # how big its pictures may be
     levels: tuple[Level, ...] = ()
     order: int = 0
 
@@ -132,6 +134,33 @@ def _levels(folder: Path, data: list, name: str) -> tuple[Level, ...]:
     return tuple(levels)
 
 
+def _greeting(data, name: str) -> dict[str, str] | None:
+    """One line for every page language, or one per language ({"cs": ..., "en": ...})."""
+    if not data:
+        return None
+    if not isinstance(data, dict):
+        data = {"cs": data, "en": data}
+    return {str(k): str(v).replace("{ASSISTANT_NAME}", name) for k, v in data.items() if v}
+
+
+def _drawing(folder: Path, data) -> drawing.Limits:
+    """persona.json "drawing": {"max_shapes": 150, ...}; missing keys keep the defaults."""
+    if not data:
+        return drawing.DEFAULT_LIMITS
+    if not isinstance(data, dict):
+        raise PersonaError(f"{folder.name}: drawing must be an object")
+    values = {}
+    for key, value in data.items():
+        if key not in drawing.LIMIT_RANGES:
+            raise PersonaError(f"{folder.name}: drawing: unknown setting {key!r}")
+        low, high = drawing.LIMIT_RANGES[key]
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise PersonaError(f"{folder.name}: drawing: {key} must be a whole number "
+                               f"from {low} to {high}")
+        values[key] = value
+    return drawing.Limits(**values)
+
+
 def _load_one(folder: Path, name: str) -> Persona:
     try:
         data = json.loads((folder / "persona.json").read_text(encoding="utf-8"))
@@ -155,8 +184,8 @@ def _load_one(folder: Path, name: str) -> Persona:
         stt_secondary=stt.get("secondary") or None,
         voice_env=data.get("voice_env") or None,
         tools=None if tools is None else tuple(str(t) for t in tools),
-        greeting=(str(data["greeting"]).replace("{ASSISTANT_NAME}", name)
-                  if data.get("greeting") else None),
+        greeting=_greeting(data.get("greeting"), name),
+        drawing=_drawing(folder, data.get("drawing")),
         levels=_levels(folder, data.get("levels") or [], name),
         order=int(data.get("order", 0)),
     )

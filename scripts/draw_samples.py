@@ -10,10 +10,12 @@ characters, the output tokens and the time, and writes an HTML sheet.
     python scripts/draw_samples.py slon drak            # only these
     python scripts/draw_samples.py --compare main       # before (main) | after (this checkout)
     python scripts/draw_samples.py --compare main --repeat 2
+    python scripts/draw_samples.py --persona bublina --persona painter   # side by side
 
 ``--compare REF`` checks REF out into a temporary git worktree and draws the
 same subjects with its code and prompts too, so both columns differ only by the
-change. The sheet goes to logs/drawing-samples/<time>/index.html (and
+change. ``--persona ID`` draws as that persona (its prompt and drawing limits);
+given more than once, each persona gets its own column. The sheet goes to logs/drawing-samples/<time>/index.html (and
 sheet.png when Python Playwright is installed: pip install playwright).
 
 It uses ANTHROPIC_API_KEY (and CLAUDE_MODEL) from .env. Every picture is a
@@ -43,13 +45,18 @@ SUBJECTS = ["jabloň", "motýla", "auto", "psa", "draka", "slona", "rybu", "žir
 # ---------------------------------------------------------------- worker
 # Runs in a child process whose app/ is either this checkout or the worktree.
 
-def _draw_one(subject: str) -> dict:
-    from app import pipeline
+def _draw_one(subject: str, persona_id: str | None = None) -> dict:
+    from app import personas, pipeline
 
     started = time.perf_counter()
     row = {"subject": subject}
     try:
-        reply = pipeline.think_full([], f"Nakresli mi {subject}.")
+        choice = None
+        if persona_id:
+            s = pipeline.default_settings()
+            persona = personas.load(s.prompts_dir, s.assistant_name)[persona_id]
+            choice = personas.Choice(persona, persona.level(None))
+        reply = pipeline.think_full([], f"Nakresli mi {subject}.", choice=choice)
     except Exception as exc:  # noqa: BLE001 - a failed sample is shown, not fatal
         return {**row, "error": f"{type(exc).__name__}: {exc}",
                 "seconds": round(time.perf_counter() - started, 1)}
@@ -65,21 +72,24 @@ def _draw_one(subject: str) -> dict:
     return row
 
 
-def worker(subjects: list[str], repeat: int, jobs: int, out: Path) -> None:
+def worker(subjects: list[str], repeat: int, jobs: int, out: Path,
+           persona: str | None = None) -> None:
     sys.path.insert(0, os.getcwd())  # the app/ to test is the working directory
     work = [s for s in subjects for _ in range(repeat)]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        rows = list(pool.map(_draw_one, work))
+        rows = list(pool.map(lambda subject: _draw_one(subject, persona), work))
     out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- driver
 
-def _run(app_dir: Path, label: str, args, out_dir: Path) -> list[dict]:
-    out = out_dir / f"{label}.json"
+def _run(app_dir: Path, label: str, args, out_dir: Path,
+         persona: str | None = None) -> list[dict]:
+    out = out_dir / f"{label.replace(' ', '_')}.json"
     print(f"drawing {len(args.subjects) * args.repeat} pictures with {label} ...", flush=True)
     subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(out),
-                    "--repeat", str(args.repeat), "--jobs", str(args.jobs), *args.subjects],
+                    "--repeat", str(args.repeat), "--jobs", str(args.jobs),
+                    *(["--persona", persona] if persona else []), *args.subjects],
                    cwd=app_dir, check=True)
     rows = json.loads(out.read_text(encoding="utf-8"))
     for row in rows:
@@ -172,11 +182,14 @@ def main() -> None:
                         help="also draw with this git ref (branch, tag, commit) as 'before'")
     parser.add_argument("--repeat", type=int, default=1, help="pictures per subject")
     parser.add_argument("--jobs", type=int, default=4, help="pictures drawn at once")
+    parser.add_argument("--persona", action="append", metavar="ID",
+                        help="draw as this persona (e.g. painter); repeat it for more columns")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.worker:
-        worker(args.subjects, args.repeat, args.jobs, args.worker)
+        worker(args.subjects, args.repeat, args.jobs, args.worker,
+               args.persona[0] if args.persona else None)
         return
 
     from dotenv import load_dotenv
@@ -187,18 +200,21 @@ def main() -> None:
     out_dir = ROOT / "logs" / "drawing-samples" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
     out_dir.mkdir(parents=True)
     columns = []
-    if args.compare:
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp) / "before"
-            subprocess.run(["git", "worktree", "add", "--detach", str(tree), args.compare],
-                           cwd=ROOT, check=True, capture_output=True)
-            try:
-                columns.append((f"before ({args.compare})", _run(tree, "before", args, out_dir)))
-            finally:
-                subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT,
-                               check=False, capture_output=True)
-    columns.append(("after" if args.compare else "now", _run(ROOT, "after", args, out_dir)))
-
+    for persona in args.persona or [None]:
+        name = f" {persona}" if persona else ""
+        if args.compare:
+            with tempfile.TemporaryDirectory() as tmp:
+                tree = Path(tmp) / "before"
+                subprocess.run(["git", "worktree", "add", "--detach", str(tree), args.compare],
+                               cwd=ROOT, check=True, capture_output=True)
+                try:
+                    label = f"before ({args.compare}){name}"
+                    columns.append((label, _run(tree, label, args, out_dir, persona)))
+                finally:
+                    subprocess.run(["git", "worktree", "remove", "--force", str(tree)],
+                                   cwd=ROOT, check=False, capture_output=True)
+        label = ("after" if args.compare else "now") + name
+        columns.append((label, _run(ROOT, label, args, out_dir, persona)))
     print()
     for label, rows in columns:
         print(f"{label:<20}", "  ".join(f"{k}: {v}" for k, v in _summary(rows).items()))

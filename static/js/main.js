@@ -406,7 +406,8 @@ document.addEventListener("keydown", (e) => {
 // Bublina's first line in the chat. It only lives in the page: it is not sent
 // to Claude and does not count as a turn.
 function greet() {
-  const line = (persona && persona.greeting) || t.greeting[timeOfDay()] || t.greeting.day;
+  const own = persona && persona.greeting;  // the persona's line, per page language
+  const line = (own && (own[t.lang] || own.en)) || t.greeting[timeOfDay()] || t.greeting.day;
   addBubble("bot", line, "greeting");
 }
 
