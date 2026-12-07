@@ -352,18 +352,31 @@ for (const btn of [talk, $("mic")]) {
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
-// Space bar = push-to-talk, except while typing in a text field.
+// Space bar = push-to-talk, except while typing in a text field. In text mode
+// it works too (like the mic next to the text box), but not inside a game.
 const typing = () => ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) &&
                      document.activeElement.type !== "radio";
+const spaceTalks = () => !typing() && config.voice_available &&
+                         (effectiveMode().input === "voice" || !isGameOpen());
 document.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" || typing() || effectiveMode().input !== "voice") return;
+  if (e.code !== "Space" || !spaceTalks()) return;
   e.preventDefault();
   if (!e.repeat) startRecording();
 });
 document.addEventListener("keyup", (e) => {
-  if (e.code !== "Space" || typing() || effectiveMode().input !== "voice") return;
+  if (e.code !== "Space" || (!holding && !spaceTalks())) return;
   e.preventDefault();
   stopRecording();
+});
+
+// Text mode: a letter typed while the text box is not focused (after using the
+// mic, or clicking the chat) goes into the text box instead of being lost.
+document.addEventListener("keydown", (e) => {
+  if (effectiveMode().input !== "text" || typing() || isGameOpen() || e.defaultPrevented) return;
+  if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "KeyR" && replayLast) return;  // R = hear the answer again
+  if (document.activeElement?.closest?.("#settings")) return;
+  textInput.focus();  // the key's character lands in the box
 });
 window.addEventListener("blur", stopRecording);
 
@@ -567,7 +580,7 @@ function applyLanguage(lang) {
   $("hint").innerHTML = t.hint;
   textInput.placeholder = t.placeholder;
   $("send").textContent = t.send;
-  $("mic").title = t.holdToTalk;
+  $("mic").title = t.holdToTalk + " (" + t.spaceKey + ")";
   $("mic").setAttribute("aria-label", t.holdToTalk);
   setState("idle");
 }
