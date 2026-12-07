@@ -247,6 +247,14 @@ body[data-state="listening"] #talk { background: var(--pink-dark); }
                   box-shadow: 0 4px 0 var(--pink-dark); }
 #textbox button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--pink-dark); }
 #textbox button:disabled { opacity: .7; cursor: wait; }
+/* hold-to-talk mic next to the text box (text mode) */
+#textbox #mic { flex: none; width: 3.4rem; height: 3.4rem; padding: 0; border-radius: 50%;
+                display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none;
+                transition: background-color .2s; }
+#textbox #mic[hidden] { display: none; }
+#textbox #mic svg { width: 1.6rem; height: 1.6rem; pointer-events: none; }
+body[data-state="listening"] #textbox #mic { background: var(--pink-dark); transform: translateY(3px);
+                box-shadow: 0 1px 0 var(--pink-dark), 0 0 0 6px rgba(255, 143, 184, .55); }
 body.text-input #controls { justify-self: stretch; }
 body.text-input .talk-wrap, body.text-input .hint { display: none; }
 body.text-input #textbox { display: flex; }
