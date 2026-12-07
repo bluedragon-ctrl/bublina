@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import anthropic
 import httpx
 
-from . import apitrace, tools, games, personas
+from . import apitrace, drawing, tools, games, personas
 from .config import Settings, load_summary_prompt, load_system_prompt
 
 ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
@@ -50,6 +50,7 @@ MAX_TOOL_ROUNDS = 2
 # budget, so rounds that offer those tools get this many tokens more. The spoken
 # text is then capped in code instead (about REPLY_CHARS_PER_TOKEN per token).
 DRAWING_EXTRA_TOKENS = 2400
+DRAWING_TOOLS = ("draw_picture", "edit_picture")
 MUSIC_EXTRA_TOKENS = 400
 REPLY_CHARS_PER_TOKEN = 3
 PICTURE_CUT_OFF_NOTE = (
@@ -282,6 +283,7 @@ def think_full(
     client: anthropic.Anthropic | None = None,
     game: games.Slot | None = None,
     choice: personas.Choice | None = None,
+    canvas: drawing.Canvas | None = None,
 ) -> Reply:
     """Ask Claude for a reply, with the emotion it chose.
 
@@ -290,12 +292,15 @@ def think_full(
     ``Reply.raw`` in it so Claude keeps seeing (and keeps writing) its tags.
     ``summary`` holds the memory notes about older turns (see ``summarize``).
     ``game`` holds the conversation's game: a game tool starts one (see games/).
+    ``canvas`` holds the picture on the screen: Claude sees it (with shape ids)
+    and the drawing tools draw or change it (see drawing.py).
     ``choice`` is the persona and level (default: plain Bublina): it adds its
     "How you talk" part to the prompt, picks the tools and the reply budget.
     """
     s = settings or default_settings()
     choice = choice or default_choice(s)
     game = game if game is not None else games.Slot()
+    canvas = canvas if canvas is not None else drawing.Canvas()
     client = _client_for(s, client)
 
     messages = [*history, {"role": "user", "content": text}]
@@ -312,13 +317,16 @@ def think_full(
     ]
     if summary.strip():
         system.append({"type": "text", "text": SUMMARY_HEADER + summary.strip()})
-    system.append({"type": "text", "text": tools.date_line(s)})
     tool_defs = [t for t in tools.definitions(s) if choice.persona.offers(t["name"])]
+    offered = {t["name"] for t in tool_defs}
+    if "edit_picture" in offered and (picture_note := canvas.for_claude()):
+        # Changes with every picture, so it sits after the cache breakpoints.
+        system.append({"type": "text", "text": picture_note})
+    system.append({"type": "text", "text": tools.date_line(s)})
     reply_tokens = choice.max_tokens or s.max_reply_tokens
     calls: list[tools.ToolCall] = []
     usage: dict[str, int] = {}
 
-    offered = {t["name"] for t in tool_defs}
     extra_tokens = max((DRAWING_EXTRA_TOKENS if "draw_picture" in offered else 0),
                        (MUSIC_EXTRA_TOKENS if "play_music" in offered else 0))
     no_more_tools = False
@@ -363,7 +371,7 @@ def think_full(
             break
         results = []
         for block in uses:
-            call = tools.run(block.name, block.input, s, game)
+            call = tools.run(block.name, block.input, s, game, canvas)
             calls.append(call)
             apitrace.note("tool", name=call.name, input=call.input, result=call.result,
                           ok=call.ok, ms=call.ms)
@@ -375,6 +383,7 @@ def think_full(
                     {"role": "assistant", "content": response.content},
                     {"role": "user", "content": results}]
 
+    canvas.turn_done(any(c.ok and c.name in DRAWING_TOOLS for c in calls))
     raw = "".join(b.text for b in response.content if b.type == "text").strip()
     if response.stop_reason == "max_tokens":
         raw = _trim_to_sentence(raw)

@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from app import music, sounds, tools
+from app import drawing, music, sounds, tools
 from app.config import Settings
 
 TODAY = date(2026, 12, 3)
@@ -180,10 +180,10 @@ def test_weather_timeout(s):
 
 def test_weather_tool_only_offered_when_configured(s):
     assert [t["name"] for t in tools.definitions(s)] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "edit_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     off = dataclasses.replace(s, weather_latitude=None)
     assert [t["name"] for t in tools.definitions(off)] == [
-        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "edit_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     assert tools.run("get_weather", {"day": "now"}, off).ok is False
     assert "Praha" in tools.definitions(s)[1]["description"]
 
@@ -379,7 +379,7 @@ def test_clean_svg_drops_anything_unsafe(bad):
     ("<svg><g><g><g><g><g><circle r='1'/></g></g></g></g></g></svg>", "nested"),
 ])
 def test_clean_svg_rejects(svg, message):
-    with pytest.raises(tools.ToolError, match=message):
+    with pytest.raises(drawing.PictureError, match=message):
         tools.clean_svg(svg)
 
 

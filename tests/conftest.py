@@ -45,13 +45,18 @@ class FakeAPIs:
         self.summary_seen = []  # notes passed to each think_full call
         self.games_seen = []  # word game slots passed to each think_full call
         self.choices_seen = []  # persona choices passed to each think_full call
+        self.canvases_seen = []  # picture canvases passed to each think_full call
+        self.on_think = None  # called with the canvas, e.g. to draw on it like a tool would
         self.speak_voices = []  # (voice_id, speed) per speak() call
         self.stt_languages = []  # languages passed to each transcribe_full call
 
     def think_full(self, history, text, summary="", settings=None, client=None, game=None,
-                   choice=None):
+                   choice=None, canvas=None):
         self.think_calls.append((list(history), text))
         self.choices_seen.append(choice)
+        self.canvases_seen.append(canvas)
+        if self.on_think:
+            self.on_think(canvas)
         self.games_seen.append(game)
         self.summary_seen.append(summary)
         if self.fail_think:

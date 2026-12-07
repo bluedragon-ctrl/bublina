@@ -271,7 +271,7 @@ def test_think_runs_calculator_and_returns_tool_calls(s):
     first, second = client.requests
     # no weather configured
     assert [t["name"] for t in first["tools"]] == [
-        "calculate", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
+        "calculate", "lookup_encyclopedia", "draw_picture", "edit_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
     assert "tool_choice" not in first
     assistant_turn, results_turn = second["messages"][-2:]
     assert assistant_turn["role"] == "assistant"
@@ -310,7 +310,7 @@ def test_think_offers_weather_when_configured(s):
     reply = pipeline.think_full([], "x", settings=s2, client=client)
     assert reply.tools == []
     assert [t["name"] for t in client.kwargs["tools"]] == [
-        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
+        "calculate", "get_weather", "lookup_encyclopedia", "draw_picture", "edit_picture", "play_music", "play_sound", "word_game", "memory_game", "pong"]
 
 
 def test_system_prompt_ends_with_date_line(s):
@@ -363,6 +363,46 @@ def test_think_draws_a_picture(s):
     # The last round offers no tools, so it gets the normal reply budget again.
     first, second = client.requests
     assert first["max_tokens"] == second["max_tokens"] == 300 + pipeline.DRAWING_EXTRA_TOKENS
+
+
+def test_picture_can_be_changed_in_a_later_turn(s):
+    from app import drawing
+    canvas = drawing.Canvas()
+    first = ScriptedClient(
+        _msg(_tool_use("draw_picture", {"title": "kočka", "svg": CAT}), stop="tool_use"),
+        _msg(_text("[happy] Tady je kočička!")),
+    )
+    pipeline.think_full([], "Nakresli kočku", settings=s, client=first, canvas=canvas)
+    # Before there was a picture, Claude was not told about one.
+    assert not any("screen now" in block["text"] for block in first.requests[0]["system"])
+
+    second = ScriptedClient(
+        _msg(_tool_use("edit_picture", {"change": [{"id": "s1", "fill": "royalblue"}]}),
+             stop="tool_use"),
+        _msg(_text("[happy] Teď je modrá!")),
+    )
+    reply = pipeline.think_full([], "Ať je modrá", settings=s, client=second, canvas=canvas)
+    system = second.requests[0]["system"]
+    note = next(block for block in system if "screen now" in block["text"])
+    assert '<circle id="s1" cx="50" cy="50" r="30" fill="orange"' in note["text"]
+    # after the cached part (it changes with every picture), before the date line
+    assert "cache_control" not in note and system.index(note) == len(system) - 2
+    [call] = reply.tools
+    assert call.ok and call.input == {"title": "kočka", "changed": ["s1"]}
+    assert 'fill="royalblue"' in call.picture and 'fill="royalblue"' in canvas.svg()
+
+
+def test_picture_is_not_shown_to_a_persona_without_the_edit_tool(s):
+    import dataclasses
+    from app import drawing
+    canvas = drawing.Canvas()
+    canvas.draw(CAT, "kočka")
+    choice = pipeline.default_choice(s)
+    painterless = dataclasses.replace(choice, persona=dataclasses.replace(
+        choice.persona, tools=("calculate",)))
+    client = FakeClient(_msg(_text("[happy] Ahoj!")))
+    pipeline.think_full([], "x", settings=s, client=client, canvas=canvas, choice=painterless)
+    assert not any("screen now" in block["text"] for block in client.kwargs["system"])
 
 
 def test_last_round_uses_normal_budget(s):
@@ -453,6 +493,7 @@ def test_drawing_can_be_turned_off(s):
     client = FakeClient(_msg(_text("[happy] Ahoj!")))
     pipeline.think_full([], "x", settings=off, client=client)
     assert "draw_picture" not in [t["name"] for t in client.kwargs["tools"]]
+    assert "edit_picture" not in [t["name"] for t in client.kwargs["tools"]]
     assert client.kwargs["max_tokens"] == 300
 
 
