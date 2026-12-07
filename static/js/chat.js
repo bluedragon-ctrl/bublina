@@ -24,6 +24,7 @@ const TOOL_ICONS = {
   game: icon('<rect x="2" y="14" width="5" height="6" rx="1"/><rect x="9.5" y="14" width="5" height="6" rx="1"/>' +
                   '<rect x="17" y="14" width="5" height="6" rx="1"/><circle cx="7" cy="6" r="3"/><circle cx="16" cy="7" r="2"/>'),
   draw_picture: icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
+  edit_picture: icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   other: icon('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
 };
 
@@ -122,9 +123,9 @@ function describeTool(call, t) {
     const [head, ...rest] = String(call.result || "").split("\n");
     return { kind: "lookup_encyclopedia", main: head, text: rest.join(" ").trim(), hideResult: true };
   }
-  if (call.name === "draw_picture") {
+  if (call.name === "draw_picture" || call.name === "edit_picture") {
     const title = String(input.title || "").trim();
-    return { kind: "draw_picture", main: title && title !== "?" ? title : "", picture: call.picture, hideResult: true };
+    return { kind: call.name, main: title && title !== "?" ? title : "", picture: call.picture, hideResult: true };
   }
   if (call.name === "play_music") {
     const title = String(input.title || "").trim();

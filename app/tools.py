@@ -17,7 +17,6 @@ import random
 import threading
 import re
 import time
-import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -26,8 +25,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import games, music, personas, sounds
+from . import drawing, games, music, personas, sounds
 from .config import Settings
+from .drawing import (EXAMPLE_CAT, EXAMPLE_HOUSE, MAX_PICTURE_ELEMENTS, MAX_SVG_CHARS,  # noqa: F401
+                      MAX_TITLE_CHARS, Canvas, clean_svg)
 from .safety import Blocklist
 
 MAX_EXPRESSION_CHARS = 200
@@ -63,7 +64,7 @@ class ToolCall:
     result: str
     ok: bool = True
     ms: int = 0
-    picture: str | None = None  # draw_picture only: the cleaned SVG shown on the page
+    picture: str | None = None  # draw_picture, edit_picture: the cleaned SVG shown on the page
     music: dict | None = None    # play_music only: {title, tempo, notes} for the page's piano
     sound: dict | None = None    # play_sound only: {guess, sounds: [...]} for the page to play
     game: dict | None = None     # games only: what the game window draws (see games/)
@@ -522,163 +523,6 @@ def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") ->
     return result
 
 
-# ---------------------------------------------------------------- drawing
-# Claude writes a tiny SVG as the tool's input. It is never shown as it is:
-# it is parsed and a fresh SVG is built from allowed shapes and attributes
-# only, so no scripts, links, styles or outside files can get through.
-
-PICTURE_SIZE = 100                 # the canvas is viewBox 0 0 100 100
-MAX_SVG_CHARS = 8000
-MAX_PICTURE_ELEMENTS = 80
-MAX_PICTURE_DEPTH = 4              # nested <g> groups
-MAX_PATH_COMMANDS = 200
-MAX_TITLE_CHARS = 60
-
-_SVG_NS = "{http://www.w3.org/2000/svg}"
-_SHAPES = {"g", "circle", "ellipse", "rect", "line", "polyline", "polygon", "path"}
-_NUMBER = re.compile(r"-?(\d+(\.\d*)?|\.\d+)")
-_NUMBER_ATTRS = {"cx", "cy", "r", "rx", "ry", "x", "y", "width", "height", "x1", "y1", "x2",
-                 "y2", "stroke-width", "opacity", "fill-opacity", "stroke-opacity"}
-_COLOR = re.compile(r"none|[a-z]{3,20}|#[0-9a-f]{3}|#[0-9a-f]{6}")
-_ENUM_ATTRS = {"stroke-linecap": {"butt", "round", "square"},
-               "stroke-linejoin": {"miter", "round", "bevel"},
-               "fill-rule": {"nonzero", "evenodd"}}
-_POINTS = re.compile(r"[\d.,\s-]{3,2000}")
-_PATH = re.compile(r"[MmLlHhVvCcSsQqTtAaZz\d.,\s-]{2,3000}")
-_PATH_COMMAND = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]")
-_TRANSFORM = re.compile(r"\s*((translate|rotate|scale)\(\s*-?[\d.]+(\s*[,\s]\s*-?[\d.]+){0,2}\s*\)\s*){1,3}")
-NUMBER_LIMIT = 1000                # no coordinate far outside the canvas
-
-# The two examples in the tool description. Claude copies their style more than
-# it follows the rules, so they show the layers we want: outlines, features,
-# patterns, light and a bit of setting. A test checks that they pass clean_svg.
-EXAMPLE_CAT = (
-    '<svg viewBox="0 0 100 100">'
-    '<ellipse cx="50" cy="91" rx="36" ry="4" fill="#9c9"/>'
-    '<path d="M68 84 q24 -2 18 -28 q-1 -5 -6 -2 q3 18 -14 22 z" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
-    '<ellipse cx="50" cy="68" rx="22" ry="21" fill="orange" stroke="#333" stroke-width="2"/>'
-    '<ellipse cx="50" cy="73" rx="12" ry="14" fill="#fed"/>'
-    '<path d="M29 64 h6 M28 71 h6 M71 64 h-6 M72 71 h-6" stroke="chocolate" stroke-width="2" stroke-linecap="round"/>'
-    '<ellipse cx="40" cy="87" rx="8" ry="5" fill="orange" stroke="#333" stroke-width="2"/>'
-    '<ellipse cx="60" cy="87" rx="8" ry="5" fill="orange" stroke="#333" stroke-width="2"/>'
-    '<polygon points="30,34 31,9 48,23" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
-    '<polygon points="70,34 69,9 52,23" fill="orange" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
-    '<polygon points="33,28 34,15 43,23" fill="pink"/>'
-    '<polygon points="67,28 66,15 57,23" fill="pink"/>'
-    '<circle cx="50" cy="37" r="21" fill="orange" stroke="#333" stroke-width="2"/>'
-    '<path d="M50 17 v7 M43 18 l2 6 M57 18 l-2 6" stroke="chocolate" stroke-width="2" stroke-linecap="round"/>'
-    '<ellipse cx="43" cy="26" rx="7" ry="3" fill="white" opacity=".35"/>'
-    '<ellipse cx="42" cy="35" rx="5" ry="6" fill="white" stroke="#333" stroke-width="1"/>'
-    '<ellipse cx="58" cy="35" rx="5" ry="6" fill="white" stroke="#333" stroke-width="1"/>'
-    '<ellipse cx="42" cy="36" rx="2" ry="4"/>'
-    '<ellipse cx="58" cy="36" rx="2" ry="4"/>'
-    '<circle cx="43" cy="34" r="1" fill="white"/>'
-    '<circle cx="59" cy="34" r="1" fill="white"/>'
-    '<circle cx="35" cy="45" r="3" fill="hotpink" opacity=".4"/>'
-    '<circle cx="65" cy="45" r="3" fill="hotpink" opacity=".4"/>'
-    '<polygon points="47,43 53,43 50,46" fill="pink" stroke="#333" stroke-width="1" stroke-linejoin="round"/>'
-    '<path d="M50 46 q-2 4 -6 2 M50 46 q2 4 6 2 M36 44 l-12 -2 M36 47 l-11 3 M64 44 l12 -2 M64 47 l11 3" fill="none" stroke="#333" stroke-width="1" stroke-linecap="round"/>'
-    '</svg>'
-)
-EXAMPLE_HOUSE = (
-    '<svg viewBox="0 0 100 100">'
-    '<circle cx="14" cy="14" r="8" fill="gold" stroke="#333" stroke-width="2"/>'
-    '<path d="M68 18 q-4 -4 0 -8 q4 -4 0 -8" fill="none" stroke="gray" stroke-width="2" stroke-linecap="round"/>'
-    '<rect x="64" y="20" width="8" height="18" fill="firebrick" stroke="#333" stroke-width="2"/>'
-    '<path d="M2 86 q48 -8 96 0 v12 h-96 z" fill="yellowgreen" stroke="#333" stroke-width="2"/>'
-    '<rect x="24" y="46" width="52" height="38" fill="#fd8" stroke="#333" stroke-width="2"/>'
-    '<path d="M28 52 h6 M64 70 h7 M29 78 h6 M66 50 h6" stroke="#c94" stroke-width="1" stroke-linecap="round"/>'
-    '<polygon points="16,48 50,16 84,48" fill="red" stroke="#333" stroke-width="2" stroke-linejoin="round"/>'
-    '<path d="M30 39 h40 M40 29 h20" stroke="darkred" stroke-width="1"/>'
-    '<rect x="44" y="62" width="12" height="22" fill="sienna" stroke="#333" stroke-width="2"/>'
-    '<circle cx="53" cy="74" r="1.5" fill="gold"/>'
-    '<polygon points="44,84 56,84 60,96 40,96" fill="tan" stroke="#333" stroke-width="1"/>'
-    '<rect x="29" y="54" width="11" height="11" fill="skyblue" stroke="#333" stroke-width="2"/>'
-    '<rect x="60" y="54" width="11" height="11" fill="skyblue" stroke="#333" stroke-width="2"/>'
-    '<path d="M34.5 54 v11 M29 59.5 h11 M65.5 54 v11 M60 59.5 h11" stroke="#333" stroke-width="1"/>'
-    '<polygon points="30,56 33,55 30,58" fill="white" opacity=".7"/>'
-    '<polygon points="61,56 64,55 61,58" fill="white" opacity=".7"/>'
-    '<circle cx="15" cy="80" r="9" fill="green" stroke="#333" stroke-width="2"/>'
-    '<circle cx="86" cy="80" r="8" fill="green" stroke="#333" stroke-width="2"/>'
-    '<circle cx="12" cy="77" r="2" fill="pink"/>'
-    '<circle cx="18" cy="82" r="2" fill="pink"/>'
-    '<circle cx="84" cy="77" r="2" fill="yellow"/>'
-    '<circle cx="89" cy="82" r="2" fill="yellow"/>'
-    '</svg>'
-)
-
-
-def _clean_attr(name: str, value: str) -> str | None:
-    """The attribute's value if it is allowed, else None (dropped)."""
-    value = " ".join(value.split())
-    if name in _NUMBER_ATTRS:
-        if _NUMBER.fullmatch(value) and abs(float(value)) <= NUMBER_LIMIT:
-            return value
-        return None
-    if name in ("fill", "stroke"):
-        value = value.lower()
-        return value if _COLOR.fullmatch(value) else None
-    if name in _ENUM_ATTRS:
-        return value if value in _ENUM_ATTRS[name] else None
-    if name == "points":
-        return value if _POINTS.fullmatch(value) else None
-    if name == "d":
-        if not _PATH.fullmatch(value) or len(_PATH_COMMAND.findall(value)) > MAX_PATH_COMMANDS:
-            return None
-        return value
-    if name == "transform":
-        return value if _TRANSFORM.fullmatch(value) else None
-    return None  # everything else: style, href, on..., class, id, ...
-
-
-def clean_svg(svg: str) -> str:
-    """Rebuild ``svg`` from allowed shapes only. Raises ToolError if nothing usable is left."""
-    svg = str(svg or "").strip()
-    if not svg:
-        raise ToolError("empty picture")
-    if len(svg) > MAX_SVG_CHARS:
-        raise ToolError(f"picture too big: keep it under {MAX_SVG_CHARS} characters")
-    if "<!" in svg:  # DOCTYPE, ENTITY, CDATA: never needed for a drawing
-        raise ToolError("picture must not contain <! declarations")
-    try:
-        root = ET.fromstring(svg)
-    except ET.ParseError as exc:
-        raise ToolError(f"picture is not valid SVG: {exc}") from None
-    if root.tag.removeprefix(_SVG_NS) != "svg":
-        raise ToolError("picture must start with <svg>")
-
-    count = 0
-    out: list[str] = []
-
-    def walk(element, depth: int) -> None:
-        nonlocal count
-        for child in element:
-            tag = child.tag.removeprefix(_SVG_NS) if isinstance(child.tag, str) else ""
-            if tag not in _SHAPES:
-                continue  # text, image, script, foreignObject, ...: dropped with children
-            count += 1
-            if count > MAX_PICTURE_ELEMENTS:
-                raise ToolError(f"picture too detailed: at most {MAX_PICTURE_ELEMENTS} shapes")
-            attrs = []
-            for name, value in child.attrib.items():
-                if (clean := _clean_attr(name, value)) is not None:
-                    attrs.append(f' {name}="{clean}"')
-            if tag == "g":
-                if depth >= MAX_PICTURE_DEPTH:
-                    raise ToolError("picture has too many nested groups")
-                out.append(f"<g{''.join(attrs)}>")
-                walk(child, depth + 1)
-                out.append("</g>")
-            else:
-                out.append(f"<{tag}{''.join(attrs)}/>")
-
-    walk(root, 0)
-    if not any(not part.startswith(("<g", "</g")) for part in out):
-        raise ToolError("picture has no shapes")
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {PICTURE_SIZE} '
-            f'{PICTURE_SIZE}">{"".join(out)}</svg>')
-
-
 # ---------------------------------------------------------------- for Claude
 
 
@@ -794,6 +638,56 @@ def definitions(settings: Settings) -> list[dict]:
                 "required": ["title", "svg"],
             },
         })
+        tools.append({
+            "name": "edit_picture",
+            "description": (
+                "Changes the picture that is on the child's screen now. It is shown at the end "
+                "of your instructions, with an id on every shape (id=\"s1\", ...); without it "
+                "there is nothing to change. Use it when the child wants that picture changed: "
+                "another colour, something added, taken away, bigger, smaller or moved. Change "
+                "only what the child asked for; everything else stays as it is. For a "
+                "different picture, use draw_picture instead. "
+                "remove: ids of shapes to take away (a group's id takes its shapes too). "
+                "change: shapes to change, each {\"id\": \"s3\", attribute: new value}, e.g. "
+                "{\"id\": \"s3\", \"fill\": \"royalblue\"}; an empty value drops the "
+                "attribute. A part of the picture (a head, a roof) is often several shapes: "
+                "change all of them. To move or resize a shape, give it new coordinates or a "
+                "transform (translate, rotate, scale; scale grows from the corner 0,0, so "
+                "translate it back). "
+                "add: new shapes, each {\"shapes\": \"<circle .../><path .../>\"}, drawn on top; "
+                "with \"behind\": \"s4\" they go just behind that shape instead. New shapes "
+                "follow the same rules as draw_picture and must fit in with the picture's style "
+                "(the same outlines and colours). Changes are made in this order: remove, "
+                "change, add."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string",
+                              "description": "A new title, only if the picture now shows "
+                                             "something else."},
+                    "remove": {"type": "array", "items": {"type": "string"},
+                               "description": "Ids of shapes to take away."},
+                    "change": {"type": "array",
+                               "items": {"type": "object",
+                                         "properties": {"id": {"type": "string"}},
+                                         "required": ["id"],
+                                         "additionalProperties": {"type": "string"}},
+                               "description": "Shapes to change: the id and the attributes "
+                                              "with their new values."},
+                    "add": {"type": "array",
+                            "items": {"type": "object",
+                                      "properties": {
+                                          "shapes": {"type": "string",
+                                                     "description": "SVG shapes, without <svg>."},
+                                          "behind": {"type": "string",
+                                                     "description": "Optional: the id of a shape "
+                                                                    "they go behind."}},
+                                      "required": ["shapes"]},
+                            "description": "New shapes to add."},
+                },
+            },
+        })
     if settings.music_enabled:
         songs = "; ".join(f"{song.id} = {song.title_cs} / {song.title_en}"
                           for song in music.songbook().values())
@@ -900,13 +794,15 @@ def play_sound(tool_input: dict) -> tuple[dict, dict, str]:
 
 
 def run(name: str, tool_input: dict, settings: Settings,
-        game: games.Slot | None = None) -> ToolCall:
+        game: games.Slot | None = None, canvas: Canvas | None = None) -> ToolCall:
     """Run one tool. Never raises: failures come back with ``ok=False``.
 
-    ``game`` holds the conversation's game, which a game tool replaces (a
-    throwaway slot if not given).
+    ``game`` holds the conversation's game, which a game tool replaces, and
+    ``canvas`` the picture on the screen, which the drawing tools draw or
+    change (throwaway ones if not given).
     """
     tool_input = tool_input if isinstance(tool_input, dict) else {}
+    canvas = canvas if canvas is not None else Canvas()
     start = time.perf_counter()
     try:
         if name == "calculate":
@@ -917,12 +813,20 @@ def run(name: str, tool_input: dict, settings: Settings,
             result = lookup_encyclopedia(settings, str(tool_input.get("query", "")),
                                          str(tool_input.get("language", "cs")))
         elif name == "draw_picture" and settings.drawing_enabled:
-            picture = clean_svg(str(tool_input.get("svg", "")))
             title = " ".join(str(tool_input.get("title", "")).split())[:MAX_TITLE_CHARS]
+            picture = canvas.draw(str(tool_input.get("svg", "")), title)
             # The page shows the cleaned picture; logs and the tool card don't need
             # Claude's raw SVG again.
             return ToolCall(name=name, input={"title": title}, picture=picture,
                             result="The picture is now on the child's screen.",
+                            ms=int((time.perf_counter() - start) * 1000))
+        elif name == "edit_picture" and settings.drawing_enabled:
+            picture, shown, added = canvas.edit(tool_input)
+            result = "The changed picture is now on the child's screen."
+            if added:
+                result += " New shapes: " + ", ".join(added) + "."
+            # Like draw_picture: the card and the log show what changed, not the SVG.
+            return ToolCall(name=name, input=shown, picture=picture, result=result,
                             ms=int((time.perf_counter() - start) * 1000))
         elif name == "play_music" and settings.music_enabled:
             shown, tune, result = play_music(tool_input)
@@ -944,7 +848,7 @@ def run(name: str, tool_input: dict, settings: Settings,
         else:
             raise ToolError(f"unknown tool {name!r}")
         ok = True
-    except ToolError as exc:
+    except (ToolError, drawing.PictureError) as exc:
         result, ok = f"error: {exc}", False
     except Exception as exc:  # a bug in a tool must not break the turn
         result, ok = f"error: {type(exc).__name__}", False

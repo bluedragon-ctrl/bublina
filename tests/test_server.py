@@ -529,3 +529,33 @@ def test_menu_games_start_and_end_without_claude(client, fake):
     assert client.post("/api/game/start", json={"kind": "memory_game", "options": {"x": "y" * 300}}
                        ).status_code == 400
     assert fake.think_calls == []  # Claude was never asked
+
+
+# ------------------------------------------------------------------ the picture on the screen
+
+DOT = '<svg><circle cx="5" cy="5" r="5"/></svg>'
+
+
+def test_the_picture_stays_with_the_conversation(client, fake):
+    fake.on_think = lambda canvas: canvas.empty and canvas.draw(DOT, "tečka")
+    client.post("/api/chat", json={"text": "Nakresli tečku"})
+    client.post("/api/chat", json={"text": "Ať je červená"})
+    first, second = fake.canvases_seen
+    assert first is second and second.title == "tečka"
+    fake.on_think = None
+    client.post("/api/reset")
+    client.post("/api/chat", json={"text": "Ahoj"})
+    assert fake.canvases_seen[-1] is not first and fake.canvases_seen[-1].empty
+
+
+def test_a_picture_the_child_never_saw_is_forgotten(client, fake):
+    fake.on_think = lambda canvas: canvas.draw(DOT, "bomba")
+    fake.reply = "[happy] Tady je bomba."
+    r = client.post("/api/chat", json={"text": "Nakresli něco"}).json()
+    assert r["filtered"] == "output"
+    assert fake.canvases_seen[-1].empty
+
+    fake.reply = "[happy] Hotovo."
+    fake.fail_think = pipeline.PipelineError("down")
+    client.post("/api/chat", json={"text": "Nakresli něco"})
+    assert fake.canvases_seen[-1].empty

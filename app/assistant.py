@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import apitrace, pipeline, games, personas
+from . import apitrace, drawing, pipeline, games, personas
 from .config import Settings, load_lines
 from .personas import Choice
 from .safety import TurnLimiter
@@ -63,6 +63,7 @@ class _Session:
     # the read-aloud endpoint can't be used to make ElevenLabs say anything else.
     speakable: dict[str, tuple[str, str, Choice | None]] = field(default_factory=dict)
     game: games.Slot = field(default_factory=games.Slot)  # the game in the window, if any
+    canvas: drawing.Canvas = field(default_factory=drawing.Canvas)  # the picture on the screen
     persona: str = personas.DEFAULT_PERSONA  # who the child is talking to
 
 
@@ -161,6 +162,11 @@ class SessionStore:
         """The session's game slot (one turn or move at a time changes it)."""
         with self._lock:
             return self._sessions.setdefault(sid, _Session()).game
+
+    def canvas(self, sid: str) -> drawing.Canvas:
+        """The session's picture, which Claude can draw again or change."""
+        with self._lock:
+            return self._sessions.setdefault(sid, _Session()).canvas
 
     def remember_reply(self, sid: str, text: str, language: str,
                        choice: Choice | None = None) -> str:
@@ -497,11 +503,16 @@ class Assistant:
         tool_calls: list[dict] = []
         corrections: list[dict] = []
         usage: dict = {}
+        canvas = self.sessions.canvas(sid)
+        # A picture the child never gets to see (an error, a blocked reply) must not
+        # become the one Claude changes next time.
+        before = canvas.snapshot()
         t0 = time.perf_counter()
         try:
             answer = pipeline.think_full(history, text, summary=summary,
                                          settings=self.settings,
-                                         game=self.sessions.game(sid), choice=choice)
+                                         game=self.sessions.game(sid), choice=choice,
+                                         canvas=canvas)
             reply, emotion, raw = answer.text, answer.emotion, answer.raw
             tool_calls = [call.as_dict() for call in answer.tools]
             corrections = list(getattr(answer, "corrections", None) or [])
@@ -512,6 +523,7 @@ class Assistant:
             raw, emotion = reply, LINE_EMOTIONS["fallback"]
         except pipeline.PipelineError as exc:
             log.error("Claude failed: %s", exc)
+            canvas.restore(before)
             timings["claude"] = _ms(t0)
             self._print_timings(timings)
             return self._finish_fixed(sid, input_mode, text, "error", "error", lang, speak,
@@ -530,6 +542,7 @@ class Assistant:
             raw, emotion = reply, LINE_EMOTIONS["fallback"]
         if filtered:
             corrections = []
+            canvas.restore(before)
 
         if to_fold := self.sessions.add_exchange(sid, text, raw):
             self.run_in_background(self._summarize, sid, *to_fold)

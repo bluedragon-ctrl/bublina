@@ -7,7 +7,7 @@ browser mic ─▶ /api/voice ─▶ ElevenLabs speech-to-text (Scribe v3)
                                │
 typed text ─▶ /api/chat ───────┴─▶ safety filter ─▶ Claude (Haiku 5.5) ─▶ safety filter
                                                     ▲   │ tools        │
-                                                    └───┘ calculator, weather, encyclopedia, drawing, music, sounds, word game, memory game, pong
+                                                    └───┘ calculator, weather, encyclopedia, drawing (and changing pictures), music, sounds, word game, memory game, pong
                                                                    │
 browser ◀── text + mp3 ◀── ElevenLabs text-to-speech (Flash v2.5) ◀┘   (skipped in "Text only" mode)
 ```
@@ -192,7 +192,10 @@ Claude can call small programs ("tools") when it needs an exact answer. The page
   - **Security:** Claude's SVG is never shown as it is. `clean_svg` parses it and builds a new SVG from allowed shapes (`circle ellipse rect line polyline polygon path g`) and attributes (numbers, colours, simple `transform`) only. Scripts, links, styles, text, images and `<!DOCTYPE>` are removed or rejected. The page shows the result as an `<img>`, where an SVG cannot run anything anyway. The limits are 8,000 characters and 80 shapes.
   - While the drawing tool is offered, the reply budget grows by 2,400 tokens so a picture fits. The spoken text is then capped in code instead. A picture that is cut off anyway is not shown, and Bublina says it didn't work out.
   - **Samples:** `python scripts/draw_samples.py --compare main` asks for the same 12 subjects ("Nakresli mi slona.") through the real pipeline, with `main` and with this checkout, and writes a before/after sheet to `logs/drawing-samples/<time>/index.html` with shapes, characters, output tokens and seconds per picture (and `sheet.png` when Python Playwright is installed). Name subjects to draw only those; `--repeat 3` draws each several times. It uses `ANTHROPIC_API_KEY` from `.env`.
-  - Bublina can't see her earlier pictures, so "make it blue" means a new drawing. Pictures are logged, and the parent page shows them.
+  - **Changing a picture** (`edit_picture`): the server keeps the picture on the screen for each conversation and gives every shape a short id (`s1`, `s2`, …, inside groups too). For the next 6 turns after Bublina last drew or changed it, Claude sees it again with those ids, at the end of the system prompt (after the cached part). When the child says "make it blue" or "give it a hat", Claude sends only the change: shapes to `remove`, attributes to `change` (`{"id": "s3", "fill": "royalblue"}`), and new shapes to `add` (on top, or `behind` a shape). The rest of the picture stays exactly as it was, and a change costs far fewer output tokens than a new drawing. The page shows the changed picture as a new card; the card and the log show what changed (`removed`, `changed`, `added`), not the SVG.
+    - New shapes and values go through the same cleaning as a drawing, and the picture keeps the same limits. A change that fails (an unknown id, a value that isn't allowed, too many shapes) changes nothing, and Claude gets the reason. A picture the child never saw (the reply was blocked, or Claude failed) is undone, so it can't be changed later. **↺ New conversation**, another persona or a server restart forgets the picture.
+    - A persona offers `edit_picture` with `draw_picture`, so both belong in its `tools` list. The code is in `app/drawing.py`.
+  - Pictures are logged, and the parent page shows them.
 - **Music** (`play_music`): Bublina plays a tune on a piano when the child asks for music, a song or a "guess the song" game. The tune plays in the browser right after the spoken reply; the tool card shows the notes (Czech names c¹ d¹ … h¹ c², as children learn them on the recorder) and they light up as they play. The card's button plays the tune again or stops it.
   - **Known songs** come from a songbook, `app/songs.json`: 14 public-domain tunes such as *Bratře Kubo*, *Rolničky*, *Tichá noc*, *Óda na radost* and *Happy Birthday*. Claude only picks a song's id, so the melody is always right. For any other existing song Bublina says she doesn't know it. To add a song, add an entry with notes in the format below; the tests check that every song can be played.
   - **New tunes:** Claude writes notes as text in the tool's input, in the same call: one note per word, e.g. `C4/4 E4 G4/2 R/4 A4/8.` (letter with octave, `#`/`b`, `R` for a rest, `/1 /2 /4 /8 /16` for the length, a dot for half as long again; a note without a length keeps the previous one). `app/music.py` checks the tune: at most 64 notes and 40 seconds, tempo 50–200. A tune is moved by whole octaves to fit C4–B5. A tune costs about 50–200 output tokens. While the music tool is offered (without drawing), the reply budget grows by 400 tokens.
@@ -272,6 +275,7 @@ The tests fake every external API, so they run offline and cost nothing.
 ```
 app/pipeline.py   transcribe(), think(), speak(): plain functions, no FastAPI (reusable on a Pi)
 app/tools.py      the tools (calculator, weather, encyclopedia, drawing, music, sounds, games) and the date line
+app/drawing.py    the drawing board: cleans Claude's SVG, keeps the picture on the screen and changes it
 app/music.py      the music tool's note format and songbook (songs.json)
 app/sounds.py     the sound tool's catalogue (sounds.json) and recordings
 app/games/        games in a window: base.py (what every game has), word_game.py, memory_game.py, pong.py
