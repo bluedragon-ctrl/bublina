@@ -49,10 +49,15 @@ MAX_TOOL_ROUNDS = 2
 # A picture or a tune is written as the tool's input, inside the same reply
 # budget, so rounds that offer those tools get this many tokens more. The spoken
 # text is then capped in code instead (about REPLY_CHARS_PER_TOKEN per token).
-DRAWING_EXTRA_TOKENS = 2400
+# (A persona can give pictures a bigger budget: "drawing" in persona.json.)
+DRAWING_EXTRA_TOKENS = drawing.EXTRA_TOKENS
 DRAWING_TOOLS = ("draw_picture", "edit_picture")
 MUSIC_EXTRA_TOKENS = 400
 REPLY_CHARS_PER_TOKEN = 3
+# Seconds to wait for Claude. A request that may write a long answer (a big
+# picture) gets longer: at least max_tokens / CLAUDE_TOKENS_PER_SECOND.
+CLAUDE_TIMEOUT = 20.0
+CLAUDE_TOKENS_PER_SECOND = 150
 PICTURE_CUT_OFF_NOTE = (
     "Your picture was too big and got cut off, so it was not shown. Don't try again now: "
     "tell the child in one short sentence that the picture didn't work out this time."
@@ -235,7 +240,7 @@ def transcribe(audio_bytes: bytes, **kwargs) -> str:
 @functools.lru_cache(maxsize=4)
 def _anthropic_client(api_key: str) -> anthropic.Anthropic:
     # Short timeout: a child is waiting. One retry covers a brief hiccup.
-    return anthropic.Anthropic(api_key=api_key, timeout=20.0, max_retries=1)
+    return anthropic.Anthropic(api_key=api_key, timeout=CLAUDE_TIMEOUT, max_retries=1)
 
 
 @functools.lru_cache(maxsize=4)
@@ -301,6 +306,7 @@ def think_full(
     choice = choice or default_choice(s)
     game = game if game is not None else games.Slot()
     canvas = canvas if canvas is not None else drawing.Canvas()
+    canvas.limits = choice.persona.drawing
     client = _client_for(s, client)
 
     messages = [*history, {"role": "user", "content": text}]
@@ -317,7 +323,8 @@ def think_full(
     ]
     if summary.strip():
         system.append({"type": "text", "text": SUMMARY_HEADER + summary.strip()})
-    tool_defs = [t for t in tools.definitions(s) if choice.persona.offers(t["name"])]
+    tool_defs = [t for t in tools.definitions(s, choice.persona.drawing)
+                 if choice.persona.offers(t["name"])]
     offered = {t["name"] for t in tool_defs}
     if "edit_picture" in offered and (picture_note := canvas.for_claude()):
         # Changes with every picture, so it sits after the cache breakpoints.
@@ -327,7 +334,7 @@ def think_full(
     calls: list[tools.ToolCall] = []
     usage: dict[str, int] = {}
 
-    extra_tokens = max((DRAWING_EXTRA_TOKENS if "draw_picture" in offered else 0),
+    extra_tokens = max((canvas.limits.extra_tokens if "draw_picture" in offered else 0),
                        (MUSIC_EXTRA_TOKENS if "play_music" in offered else 0))
     no_more_tools = False
     budget_raised = False
@@ -349,7 +356,8 @@ def think_full(
             request["tools"] = tool_defs
             if not tools_offered:  # out of rounds: answer with what you have
                 request["tool_choice"] = {"type": "none"}
-        response = _create(client, request)
+        response = _create(client, request, timeout=max(
+            CLAUDE_TIMEOUT, request["max_tokens"] / CLAUDE_TOKENS_PER_SECOND))
         _add_usage(usage, response)
 
         if response.stop_reason == "refusal":
@@ -476,7 +484,7 @@ def _without_cache_marks(messages: list[dict]) -> list[dict]:
     return out
 
 
-def _create(client: anthropic.Anthropic, request: dict):
+def _create(client: anthropic.Anthropic, request: dict, timeout: float | None = None):
     # Copied before sending: later rounds build new lists, but keep this one exact.
     sent = apitrace.jsonable(request) if apitrace.active() else None
     t0 = time.perf_counter()
@@ -488,7 +496,9 @@ def _create(client: anthropic.Anthropic, request: dict):
                             response=response, ms=_since(t0), error=error)
 
     try:
-        response = client.messages.create(**request)
+        # The client's own timeout unless this request needs longer.
+        extra = {"timeout": timeout} if timeout and timeout > CLAUDE_TIMEOUT else {}
+        response = client.messages.create(**request, **extra)
     except anthropic.APIStatusError as exc:
         trace(exc.status_code, getattr(exc, "body", None), error=exc.message)
         if isinstance(exc, anthropic.RateLimitError):

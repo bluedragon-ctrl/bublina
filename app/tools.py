@@ -526,7 +526,8 @@ def lookup_encyclopedia(settings: Settings, query: str, language: str = "cs") ->
 # ---------------------------------------------------------------- for Claude
 
 
-def definitions(settings: Settings) -> list[dict]:
+def definitions(settings: Settings,
+                drawing_limits: drawing.Limits = drawing.DEFAULT_LIMITS) -> list[dict]:
     """Tool definitions for the Messages API (weather only when it is set up)."""
     tools = [{
         "name": "calculate",
@@ -594,6 +595,12 @@ def definitions(settings: Settings) -> list[dict]:
             },
         })
     if settings.drawing_enabled:
+        if drawing_limits.max_shapes > drawing.MAX_PICTURE_ELEMENTS:
+            # A persona that draws bigger pictures says how big in its "How you talk".
+            size = (f"as many shapes as \"How you talk\" says (at most "
+                    f"{drawing_limits.max_shapes}), flat")
+        else:
+            size = "15 to 30 shapes, flat"
         tools.append({
             "name": "draw_picture",
             "description": (
@@ -604,7 +611,7 @@ def definitions(settings: Settings) -> list[dict]:
                 "and g (groups). Allowed attributes: coordinates and sizes, fill, stroke, "
                 "stroke-width, stroke-linecap, stroke-linejoin, opacity and transform "
                 "(translate, rotate, scale). No text, no style, no images, no gradients. "
-                "Draw it like a lively picture-book illustration: 15 to 30 shapes, flat "
+                "Draw it like a lively picture-book illustration: " + size + " "
                 "colours, one clear thing in the middle using most of the canvas (roughly 10 "
                 "to 90). Build it in layers, back to front: "
                 "1. a little setting, if it fits: ground, grass, water, sky or a sun; "
