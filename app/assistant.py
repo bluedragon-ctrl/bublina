@@ -199,7 +199,10 @@ class Assistant:
         self.sessions = SessionStore(settings.max_history_turns,
                                      summarize=settings.summarize_history)
         # The newest turns' API calls, for "Under the hood" on the parent page.
-        self.traces = apitrace.TraceStore(settings.api_trace_turns)
+        trace_disk = (TurnLog(settings.logs_dir / "api", settings.timezone,
+                              settings.api_trace_days)
+                      if settings.api_trace_days > 0 else None)
+        self.traces = apitrace.TraceStore(settings.api_trace_turns, trace_disk)
         # How background work (memory notes) is started; tests run it inline.
         self.run_in_background = lambda fn, *args: threading.Thread(
             target=fn, args=args, daemon=True).start()

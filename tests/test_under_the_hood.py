@@ -1,4 +1,6 @@
 """The API trace and the "Under the hood" parent page."""
+import json
+
 import httpx
 import pytest
 import respx
@@ -160,3 +162,22 @@ def test_under_the_hood_can_be_turned_off(make_client):
     c.post("/api/chat", json={"text": "Ahoj"})
     c.post("/parent/login", data={"pin": "4321"})
     assert "Turned off" in c.get("/parent/api").text
+
+
+def test_full_calls_are_saved_to_disk_per_day(make_client, settings, real_claude):
+    real_claude.extend(TOOL_TURN)
+    c = make_client(api_trace_turns=0, api_trace_days=1)
+    c.post("/api/chat", json={"text": "Kolik je šest krát sedm?"})
+    files = list((settings.logs_dir / "api").glob("*.jsonl"))
+    assert len(files) == 1
+    (item,) = [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
+    claude = [x for x in item["calls"] if x.get("kind") == "call"]
+    assert len(claude) == 2 and claude[0]["body"]["system"] and claude[0]["body"]["tools"]
+    assert item["child"] == "Kolik je šest krát sedm?"
+    assert "sk-ant-" not in files[0].read_text(encoding="utf-8")
+
+
+def test_full_calls_are_not_saved_when_off(make_client, settings, fake):
+    c = make_client(api_trace_days=0)
+    c.post("/api/chat", json={"text": "Ahoj"})
+    assert not (settings.logs_dir / "api").exists()
