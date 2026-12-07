@@ -9,12 +9,15 @@
 //   update(body, state, t)      redraws after every move
 //   key(e, state, move)         a key on a real keyboard; return true if used (optional)
 //   result(state, t)            the line shown when it's over (optional; else t.game.result)
+//   sound(state)                a sound for the move just made, via game_sfx.js (optional)
+// game.js itself plays a short tune when a game is won or lost.
 // The state comes from the server's Game.for_page(): {kind, status, ...}, with
 // status playing | won | lost | given_up | done.
 
 import wordGame from "./games/word_game.js";
 import memoryGame from "./games/memory_game.js";
 import pong from "./games/pong.js";
+import { play } from "./game_sfx.js";
 
 const GAMES = { word_game: wordGame, memory_game: memoryGame, pong };
 
@@ -48,7 +51,12 @@ async function move(data) {
     if (res.status === 409) { close(); return; }  // the server forgot the game (restart)
     const body = await res.json();
     if (body.game && current) {
+      const was = current.state.status;
       current.state = body.game;
+      if (current.module.sound) current.module.sound(body.game);
+      if (was === "playing" && body.game.status !== "playing") {
+        setTimeout(() => play(body.game.status === "won" ? "won" : body.game.status === "lost" ? "lost" : "done"), 250);
+      }
       draw();
       current.onChange(body.game);
     }

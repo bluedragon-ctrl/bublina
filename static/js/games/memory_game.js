@@ -3,8 +3,11 @@
 // themselves after a moment (the server forgets them at the next move anyway).
 // The window around it, the moves and the end are in game.js.
 
+import { play } from "../game_sfx.js";
+
 const MISS_MS = 1100;  // how long two different cards stay face up
 const INK = "#2b2350";
+let missSound = 0;
 
 const eye = (x, y) => `<circle cx="${x}" cy="${y}" r="7.5" fill="#fff"/><circle cx="${x + 1}" cy="${y + 1}" r="4" fill="${INK}"/>` +
   `<circle cx="${x + 2.4}" cy="${y - 1}" r="1.4" fill="#fff"/>`;
@@ -57,6 +60,16 @@ export default {
   subtitle: (game, t) => t.memoryGame.sub(game.total),
 
   result: (game, t) => (game.status === "won" ? t.memoryGame.won : ""),
+
+  // Every turned card clicks; a pair chimes, two different cards sigh as they turn back.
+  sound(game) {
+    const last = game.last || {};
+    clearTimeout(missSound);  // a card turned before the last two went back: no sigh
+    if (last.card === undefined) return;
+    play("flip");
+    if (last.pair) setTimeout(() => play("pair"), 120);
+    else if (last.miss && game.status === "playing") missSound = setTimeout(() => play("noPair"), MISS_MS);
+  },
 
   mount(body, game, t, move) {
     const n = game.size || 5;
