@@ -57,9 +57,11 @@ async function move(data) {
 }
 
 // While the window is open, keys belong to the game: no push-to-talk or replay behind it.
+// Esc leaves the game at any time, like the Stop/Done button.
 function onKey(e) {
   e.stopPropagation();
   if (!current || e.type !== "keydown" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key === "Escape") { e.preventDefault(); close(); return; }
   const { module, state } = current;
   if (state.status === "playing" && module.key && module.key(e, state, move)) e.preventDefault();
 }
@@ -89,7 +91,10 @@ export function openGame(state, t, { onChange = () => {}, onEnd = () => {} } = {
     '<span class="gw-sub"></span></div><div class="gw-body"></div><div class="gw-result"></div>' +
     '<button type="button" class="gw-close"></button></div>';
   el.querySelector(".gw-title").textContent = t.tool[state.kind] || "";
-  el.querySelector(".gw-close").addEventListener("click", close);
+  const btn = el.querySelector(".gw-close");
+  btn.addEventListener("click", close);
+  btn.setAttribute("aria-keyshortcuts", "Escape");
+  btn.title = "Esc";
   document.body.append(el);
   document.body.classList.add("game-open");
   document.addEventListener("keydown", onKey, true);
